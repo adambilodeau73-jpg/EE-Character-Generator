@@ -65,6 +65,14 @@ const r = await page.evaluate(() => {
   const fedDesg = (desg.contributors || []).find(x => x._isAdvancer)?._advancesFeeder;
   const psionCtr = (desg.contributors || []).find(x => x.class === 'Psion');
   out.feed = { fedAuto, fedDesg, psionAdv: psionCtr && psionCtr._advancedBy };
+
+  // §293 (Adam's ladder ruling, 2026-12-14): annotated printed PP → the
+  // ladder prices every route by its own level.
+  const hyp = by('Hypercognition')[0], sote = by('Strength of the Enemy')[0];
+  out.costs = {
+    hypPrinted: hyp && hyp.power_points, hypTech9: powerCastCost(hyp, 9, null), hypSeer8: powerCastCost(hyp, 8, null),
+    sotePrinted: sote && sote.power_points, soteStr3: powerCastCost(sote, 3, null), soteWmd2: powerCastCost(sote, 2, null),
+  };
   return out;
 });
 
@@ -78,6 +86,9 @@ ck('7. INT-12 Psion: high-level power gated', r.psHigh.includes('"gated":true'),
 ck('8. INT-12 Psion: level-1 power ungated', r.psLow.includes('"gated":false') && !r.psLow.includes('"gated":true'), r.psLow);
 ck('9. INT-18 Psion: level-4 ungated (no false amber)', !r.ps2L4.includes('"gated":true'), r.ps2L4);
 ck('10. advfeed designation flips the fed class (auto=Wilder → designated=Psion)', r.feed.fedAuto === 'Wilder' && r.feed.fedDesg === 'Psion' && (r.feed.psionAdv || 0) === 2, JSON.stringify(r.feed));
+
+ck('11. Hypercognition ladders per route (Technology 9 → 17, Seer 8 → 15)', r.costs.hypTech9 === 17 && r.costs.hypSeer8 === 15, `printed "${r.costs.hypPrinted}" → 9:${r.costs.hypTech9} 8:${r.costs.hypSeer8}`);
+ck('12. Strength of the Enemy ladders per route (Strength 3 → 5, Wmd 2 → 3)', r.costs.soteStr3 === 5 && r.costs.soteWmd2 === 3, `printed "${r.costs.sotePrinted}" → 3:${r.costs.soteStr3} 2:${r.costs.soteWmd2}`);
 
 console.log(`\n${pass}/${pass + fail} checks passed`);
 await browser.close();
