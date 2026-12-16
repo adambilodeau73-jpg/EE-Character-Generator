@@ -91,7 +91,7 @@ const r2 = await page.evaluate(async () => {
   return out;
 });
 
-ck('2. row 5: producer stamp is the live build + schema marker split', /^GMF v0\.9\.7$/.test(r2.seedFrom || '') && r2.seedSchema === 'ee-creature/1.0' && r2.seedMarker === 'ee-creature', `from "${r2.seedFrom}", schema "${r2.seedSchema}"`);
+ck('2. row 5: producer stamp is the live build + schema marker split', /^GMF v\d+\.\d+\.\d+$/.test(r2.seedFrom || '') && r2.seedSchema === 'ee-creature/1.0' && r2.seedMarker === 'ee-creature', `from "${r2.seedFrom}", schema "${r2.seedSchema}"`);
 ck('3. row 5: the forthcoming-import message is gone', r2.staleGone === true);
 ck('4. row 6: explicit ECL 5 + rlm 2 imports as 5 (authoritative)', r2.explicitEcl === 5, `got ${r2.explicitEcl}`);
 ck('5. row 6: derived 3 + rlm 2 imports as 5 (modifier applies when deriving)', r2.derivedEcl === 5, `got ${r2.derivedEcl}`);

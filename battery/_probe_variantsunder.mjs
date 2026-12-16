@@ -68,6 +68,40 @@ const r = await page.evaluate(() => {
   out.h1dLegacyLA = raceEclOf(legacy);
   out.h1dKeyIntact = JSON.stringify(RACES['Angel (Monstrous)']).includes('legacy');
 
+  // ---- v9.23.2 (Astra's verification letter) ----
+  // 8. The Wyrmling ambiguity: family+variant naming keeps a Black and a
+  // Blue Wyrmling apart from the seed path onward.
+  chars.length = 0;
+  const BLACKW = { seed: 'ee-creature', fam: 'Black Dragon', label: 'Wyrmling', size: 'Tiny', type: 'Dragon',
+    hit_dice: '4d12+4 (30 hp)', attributes: 'Str 11, Dex 10, Con 13, Int 8, Wis 11, Cha 8', level_adjustment: '+3', advancement: '5-6 HD' };
+  const BLUEW = { seed: 'ee-creature', fam: 'Blue Dragon', label: 'Wyrmling', size: 'Small', type: 'Dragon',
+    hit_dice: '6d12+6 (45 hp)', attributes: 'Str 13, Dex 10, Con 13, Int 10, Wis 11, Cha 10', level_adjustment: '+4', advancement: '7-8 HD' };
+  importCreatureSeed(BLACKW); const bk = chars[chars.length - 1];
+  importCreatureSeed(BLUEW); const bl = chars[chars.length - 1];
+  out.wyrmNames = [bk.race, bl.race];
+  out.wyrmECLs = [(bk.totalLvl || 0) + raceEclOf(bk), (bl.totalLvl || 0) + raceEclOf(bl)];
+
+  // 9. The cross-profile hero-import collision: two heroes carrying the SAME
+  // legacy key with DIFFERING defs (v9.23.1-era exports) — ensureMonstrousDefs
+  // must re-key the later one and keep both ECLs, both orders.
+  const mkLegacy = (id, la, hd) => ({
+    id, name: 'Legacy-' + id, race: 'Wyrmling (Monstrous)', racialApplied: 'Wyrmling (Monstrous)',
+    attrs: [11, 10, 13, 8, 11, 8], totalLvl: hd,
+    classes: [{ tier: 'monstrous', name: 'Monstrous: Wyrmling (Dragon)', level: hd, first: true }],
+    _monstrous: { raceName: 'Wyrmling (Monstrous)', raceDef: { adj: {}, ecl: la, notes: 'x' + la },
+      clsName: 'Monstrous: Wyrmling (Dragon)', clsDef: { attr: 'STR', hd: 12, monster: true, mark: la } } });
+  const run = (first, second) => {
+    chars.length = 0; delete RACES['Wyrmling (Monstrous)']; delete MONSTROUS_CLASSES['Monstrous: Wyrmling (Dragon)'];
+    const a = mkLegacy(first.id, first.la, first.hd), b = mkLegacy(second.id, second.la, second.hd);
+    chars.push(a); ensureMonstrousDefs(a);
+    chars.push(b); ensureMonstrousDefs(b);
+    // boot idempotence: a second sweep changes nothing further
+    const again = [ensureMonstrousDefs(a), ensureMonstrousDefs(b)];
+    return { ecls: [(a.totalLvl || 0) + raceEclOf(a), (b.totalLvl || 0) + raceEclOf(b)], keys: [a.race, b.race], stable: again.every(x => x === false) };
+  };
+  out.cross1 = run({ id: 'blk1', la: 3, hd: 4 }, { id: 'blu1', la: 4, hd: 6 });   // expect 7, 10
+  out.cross2 = run({ id: 'blu2', la: 4, hd: 6 }, { id: 'blk2', la: 3, hd: 4 });   // expect 10, 7
+
   chars.length = 0; save();
   return out;
 });
@@ -79,6 +113,10 @@ ck('4. H1c: plan-dependent class defs isolated (30-HD plan gets its own key; fir
 ck('5. H1c: the first Deva is untouched by the planned twin', r.h1aStill === 24, `ECL ${r.h1aStill}`);
 ck('6. H1b: snapshot reconstructs defs without the source registry', r.h1bGone === true && r.h1bBack === true, `wiped=${r.h1bGone}, restored=${r.h1bBack}`);
 ck('7. H1d: legacy family-keyed save intact after a new import', r.h1dLegacyLA === 12 && r.h1dKeyIntact === true, `legacy LA ${r.h1dLegacyLA}`);
+
+ck('8. Wyrmling ambiguity: family+variant naming separates the dragons at the seed', r.wyrmNames[0] !== r.wyrmNames[1] && r.wyrmNames[0].includes('Black Dragon') && r.wyrmECLs[0] === 7 && r.wyrmECLs[1] === 10, `${JSON.stringify(r.wyrmNames)} ECLs ${JSON.stringify(r.wyrmECLs)}`);
+ck('9. cross-profile legacy collision: Black then Blue hold 7/10, keys diverge, re-sweep stable', r.cross1.ecls[0] === 7 && r.cross1.ecls[1] === 10 && r.cross1.keys[0] !== r.cross1.keys[1] && r.cross1.stable === true, `ECLs ${JSON.stringify(r.cross1.ecls)} keys ${JSON.stringify(r.cross1.keys)}`);
+ck('10. reverse order holds too (10/7)', r.cross2.ecls[0] === 10 && r.cross2.ecls[1] === 7 && r.cross2.keys[0] !== r.cross2.keys[1] && r.cross2.stable === true, `ECLs ${JSON.stringify(r.cross2.ecls)}`);
 
 console.log(`\n${pass}/${pass + fail} checks passed`);
 await browser.close();
