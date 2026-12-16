@@ -2,8 +2,11 @@
 // Checks: payload injected, calculus row renders on a card, variant switch
 // re-renders it, verdict chips exist in all three flavors, zero console errors.
 import puppeteer from 'puppeteer';
+import { existsSync } from 'node:fs';
+// portable GMF target (laptop repos\ vs desktop EE\ layouts; GMF_FILE overrides)
+const GMF_URL = 'file:///' + (process.env.GMF_FILE || ['C:/Users/adam_/repos/EE-GM-Familiar/gmf.html', 'C:/Users/adam_/EE/EE-GM-Familiar/gmf.html'].find(p => existsSync(p)));
 
-const url = 'file:///C:/Users/adam_/EE/EE-GM-Familiar/gmf.html';
+const url = GMF_URL;
 const browser = await puppeteer.launch({ headless: 'new' });
 const page = await browser.newPage();
 const errors = [];

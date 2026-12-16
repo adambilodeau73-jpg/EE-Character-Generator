@@ -12,13 +12,16 @@
 // Also: the quick overlay adds Warrior levels; the seed exporter returns a
 // well-formed object; Field-it pushes an advanced row into the Forge tray.
 import puppeteer from 'puppeteer';
+import { existsSync } from 'node:fs';
+// portable GMF target (laptop repos\ vs desktop EE\ layouts; GMF_FILE overrides)
+const GMF_URL = 'file:///' + (process.env.GMF_FILE || ['C:/Users/adam_/repos/EE-GM-Familiar/gmf.html', 'C:/Users/adam_/EE/EE-GM-Familiar/gmf.html'].find(p => existsSync(p)));
 
 const browser = await puppeteer.launch({ headless: 'new' });
 const page = await browser.newPage();
 const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
-await page.goto('file:///C:/Users/adam_/EE/EE-GM-Familiar/gmf.html', { waitUntil: 'load', timeout: 60000 });
+await page.goto(GMF_URL, { waitUntil: 'load', timeout: 60000 });
 
 const r = await page.evaluate(() => {
   const out = {};
