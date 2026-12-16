@@ -129,13 +129,27 @@ const r3 = await page.evaluate(async (H) => {
   OPS.events = [{ seq: 1, kind: 'depart', who: 'Old' }];
   const parts = opsParticipants();
   out.rc2c = parts.filter(x => x.name === 'Twin').length === 2 && !parts.some(x => x.name === 'Old');
+  // RC5 (v0.9.10, her fourth letter): a v0.9.8-era pid-less departure must
+  // resolve against a snapshot entry that HAS a pid (unique name), while an
+  // ambiguous name still resolves nothing.
+  OPS.participants = undefined;
+  OPS.rosterSnapshot = [{ pid: 'pA', name: 'Amber' }];
+  OPS.events = [{ seq: 1, kind: 'join', who: 'Extra', pid: 'pE' }, { seq: 2, kind: 'depart', who: 'Amber' }];
+  const p5 = opsParticipants();
+  out.rc5 = p5.length === 1 && p5[0].name === 'Extra';
+  OPS.participants = undefined;
+  OPS.rosterSnapshot = [{ pid: 'p1', name: 'Twin' }, { pid: 'p2', name: 'Twin' }];
+  OPS.events = [{ seq: 1, kind: 'depart', who: 'Twin' }];
+  out.rc5b = opsParticipants().length === 2;   // ambiguous: nobody arbitrarily removed
   localStorage.clear();
   return out;
 }, HELPERS);
 ck('9. RC2a: the second Amber joins once; the departure names the actual id', r3.joinB === true && r3.departB === true);
 ck('10. RC2a/b: replay leaves the other Amber; her combat state intact; rename â‰  join', r3.replay === 'Amber' && r3.aState === true && r3.noPhantom === true, `replay: ${r3.replay}`);
 ck('11. RC2c: a legacy session reconstructs without invented attribution', r3.rc2c === true);
-ck('12. zero console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+ck('12. RC5: a pid-less legacy departure resolves by unique name across pids', r3.rc5 === true);
+ck('13. RC5: an ambiguous legacy departure removes nobody', r3.rc5b === true);
+ck('14. zero console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
 
 console.log(`\n${pass}/${pass + fail} checks passed`);
 await browser.close();
