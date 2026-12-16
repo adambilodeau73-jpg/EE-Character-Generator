@@ -1,0 +1,85 @@
+// §295 v9.23.1 THE VARIANT SUNDERING — targeted probe.
+// Astra's H1 acceptance criteria (communiqué 2026-12-16): variant-first
+// identity, collision-proof keys, snapshot-on-character, legacy intact.
+import { openCG } from './_oracle_lib.mjs';
+
+const { browser, page } = await openCG();
+let pass = 0, fail = 0;
+const ck = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`); ok ? pass++ : fail++; };
+
+const r = await page.evaluate(() => {
+  const out = {};
+  const DEVA = { seed: 'ee-creature', from: 'probe', fam: 'Angel', label: 'Astral Deva', size: 'Medium', type: 'Outsider',
+    hit_dice: '12d8+48 (102 hp)', attributes: 'Str 22, Dex 18, Con 18, Int 18, Wis 18, Cha 20',
+    level_adjustment: '+12', advancement: '13-18 HD (Medium)', touch_full_ac_t_ac: '14 touch, +14 natural' };
+  const PLANETAR = { ...DEVA, label: 'Planetar', hit_dice: '14d8+70 (133 hp)',
+    attributes: 'Str 24, Dex 19, Con 20, Int 22, Wis 22, Cha 22', level_adjustment: '—', advancement: '15-21 HD (Large)', size: 'Large' };
+
+  chars.length = 0;
+
+  // H1a — Deva then Planetar: both keep their own adjustments.
+  importCreatureSeed(DEVA);
+  const deva = chars[chars.length - 1];
+  importCreatureSeed(PLANETAR);
+  const plan = chars[chars.length - 1];
+  out.devaRace = deva.race; out.planRace = plan.race;
+  out.devaLA = raceEclOf(deva); out.planLA = raceEclOf(plan);
+  out.devaECL = (deva.totalLvl || 0) + raceEclOf(deva);
+  out.planECL = (plan.totalLvl || 0) + raceEclOf(plan);
+
+  // H1a reverse order, clean slate.
+  chars.length = 0;
+  importCreatureSeed(PLANETAR); const plan2 = chars[chars.length - 1];
+  importCreatureSeed(DEVA); const deva2 = chars[chars.length - 1];
+  out.revDevaECL = (deva2.totalLvl || 0) + raceEclOf(deva2);
+  out.revPlanECL = (plan2.totalLvl || 0) + raceEclOf(plan2);
+
+  // H1c — same variant twice with different advancement plans. Progression
+  // tables are identical through 20 HD (buildMonstrousClass floors n at 20),
+  // so same-def imports SHARE the key (harmless — level rides the class
+  // entry); a plan past 20 HD produces a differing def and MUST get a
+  // discriminated key.
+  chars.length = 0;
+  importCreatureSeed(DEVA); const a1 = chars[chars.length - 1];
+  importCreatureSeed({ ...DEVA, hdPlan: 30 }); const a2 = chars[chars.length - 1];
+  out.h1cNames = [a1.classes[0] && a1.classes[0].name, a2.classes[0] && a2.classes[0].name];
+  out.h1cDistinct = out.h1cNames[0] !== out.h1cNames[1];
+  out.h1cLvls = [a1.classes[0] && a1.classes[0].level, a2.classes[0] && a2.classes[0].level];
+  // the first Deva's def still runs to exactly 20 rows (untouched by the 30-HD twin)
+  out.h1cA1Rows = (MONSTROUS_CLASSES[out.h1cNames[0]] || { bab: [] }).bab.length;
+  out.h1cA2Rows = (MONSTROUS_CLASSES[out.h1cNames[1]] || { bab: [] }).bab.length;
+  // and a same-def reimport shares the key (dedupe, no discriminator spam)
+  importCreatureSeed(DEVA); const a3 = chars[chars.length - 1];
+  out.h1cShared = a3.classes[0] && a3.classes[0].name === out.h1cNames[0] && a3.race === a1.race;
+  out.h1aStill = (a1.totalLvl || 0) + raceEclOf(a1);  // first Deva still ECL 24 after the planned twin
+
+  // H1b — an exported hero reconstructs defs in a "clean profile" (registry wiped).
+  const copy = JSON.parse(JSON.stringify(a1));
+  delete RACES[copy.race];
+  if (copy._monstrous && copy._monstrous.clsName) delete MONSTROUS_CLASSES[copy._monstrous.clsName];
+  out.h1bGone = raceEclOf(copy) === 0;
+  ensureMonstrousDefs(copy);
+  out.h1bBack = raceEclOf(copy) === 12 && !!MONSTROUS_CLASSES[copy._monstrous.clsName];
+
+  // H1d — a legacy family-keyed save is never silently remapped or overwritten.
+  RACES['Angel (Monstrous)'] = { adj: {}, ecl: 12, notes: 'legacy' };
+  const legacy = { id: 'legacy-1', race: 'Angel (Monstrous)', classes: [], totalLvl: 12 };
+  importCreatureSeed(PLANETAR);
+  out.h1dLegacyLA = raceEclOf(legacy);
+  out.h1dKeyIntact = JSON.stringify(RACES['Angel (Monstrous)']).includes('legacy');
+
+  chars.length = 0; save();
+  return out;
+});
+
+ck('1. H1a: Deva ECL 24 / Planetar ECL 14 after sequential imports', r.devaECL === 24 && r.planECL === 14, `deva ${r.devaECL} (LA ${r.devaLA}), planetar ${r.planECL} (LA ${r.planLA})`);
+ck('2. H1a: distinct race keys (variant-first identity)', r.devaRace !== r.planRace && r.devaRace.includes('Astral Deva'), `${r.devaRace} | ${r.planRace}`);
+ck('3. H1a reverse order holds', r.revDevaECL === 24 && r.revPlanECL === 14, `deva ${r.revDevaECL}, planetar ${r.revPlanECL}`);
+ck('4. H1c: plan-dependent class defs isolated (30-HD plan gets its own key; first def keeps 20 rows; same-def reimport shares)', r.h1cDistinct === true && r.h1cLvls[0] === 12 && r.h1cLvls[1] === 30 && r.h1cA1Rows === 20 && r.h1cA2Rows === 30 && r.h1cShared === true, `${JSON.stringify(r.h1cNames)} lvls ${JSON.stringify(r.h1cLvls)} rows ${r.h1cA1Rows}/${r.h1cA2Rows} shared=${r.h1cShared}`);
+ck('5. H1c: the first Deva is untouched by the planned twin', r.h1aStill === 24, `ECL ${r.h1aStill}`);
+ck('6. H1b: snapshot reconstructs defs without the source registry', r.h1bGone === true && r.h1bBack === true, `wiped=${r.h1bGone}, restored=${r.h1bBack}`);
+ck('7. H1d: legacy family-keyed save intact after a new import', r.h1dLegacyLA === 12 && r.h1dKeyIntact === true, `legacy LA ${r.h1dLegacyLA}`);
+
+console.log(`\n${pass}/${pass + fail} checks passed`);
+await browser.close();
+process.exit(fail ? 1 : 0);
