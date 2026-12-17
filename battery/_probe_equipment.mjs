@@ -414,6 +414,109 @@ await t('EQ19-effTS. effective item TS = higher of design and substance (Durallo
   return (bkOk && refused && spOk) || { bkTs: effectiveItemTsOf(bk, bkDef), bkCap: bkCaps.cap, refused, spTs: effectiveItemTsOf(sp, spDef), spCap: spCaps.cap };
 });
 
+// ========== §300 — Astra's S1–S5 (substances verification residuals) ==========
+await t('EQ20-S1. named conversions carry their PUBLISHED durability + Exacting temperament', async () => {
+  const c = __boot(9);
+  __routes.length = 0;
+  __routes.push([/how does it come/, __buy]);
+  _magicBrowseList = [MAGIC_ITEMS_DB.find(m => m.name === 'Adamantine Breastplate')];
+  await addMagicFromBrowse(0);
+  const ab = (c.items || []).filter(x => x.customName === 'Adamantine Breastplate').pop();
+  if (!ab) return { note: 'no conversion' };
+  const g0 = armorItemIntegrity(ab);
+  const base = g0.hardness === 20 && g0.maxHP === 100;
+  ab.enchant = { enh: 1, abilities: [], imbued: false, overCap: false };
+  const g1 = armorItemIntegrity(ab);
+  const stacked = g1.hardness === 25 && g1.maxHP === 110;   // +5 hardness / +10 HP at aggregate +1, ONCE
+  delete ab.enchant;
+  const temper = substanceTemperOf(ab, getCatalogueEntry('armor', ab.ref)) === 'exacting';
+  _magicBrowseList = [MAGIC_ITEMS_DB.find(m => m.name === 'Mithral Shirt')];
+  await addMagicFromBrowse(0);
+  const ms = (c.items || []).filter(x => x.customName === 'Mithral Shirt').pop();
+  const g2 = armorItemIntegrity(ms);
+  const msOk = g2.hardness === 10 && g2.maxHP === 60;
+  await addItemToChar('armor', 'Chainmail', 'armor', { skipPurchase: true });
+  const ch = c.items[c.items.length - 1];
+  const gc = armorItemIntegrity(ch);
+  const ctrl = gc.hardness === 5 && gc.maxHP === 25;   // plain steel: AC 5 → 5 / 25
+  return (base && stacked && temper && msOk && ctrl) || { base: [g0.hardness, g0.maxHP], stacked: [g1.hardness, g1.maxHP], temper, ms: [g2.hardness, g2.maxHP], ctrl: [gc.hardness, gc.maxHP] };
+});
+
+await t('EQ21-S2. homebrew hb_substance reaches the effective-TS and temperament resolvers', () => {
+  const hbM = { tl: 1, hb_substance: 'Megatanium', hb_hardness: 15, ac_bonus: 3, type: 'light' };
+  const hbU = { tl: 1, hb_substance: 'Unobtanium', hb_hardness: 25, ac_bonus: 3, type: 'light' };
+  const it = { catalogue: 'armor', ref: 'HB Probe', mastercraft: { bonus: 3, target: 'defense' } };
+  const tsM = effectiveItemTsOf(it, hbM), tsU = effectiveItemTsOf(it, hbU);
+  const capM = enchantCapsOf(it, hbM).cap, capU = enchantCapsOf(it, hbU).cap;
+  const temper = substanceTemperOf(it, hbM) === 'exacting';
+  return (tsM === 8 && tsU === 9 && capM === 4 && capU === 2 && temper) || { tsM, tsU, capM, capU, temper };
+});
+
+await t('EQ22-S3. a reforge that newly breaches a ceiling is a FRESH decision (scoped approvals)', async () => {
+  const c = __boot(9);
+  // approve +5 over the GRADE ceiling on MC +1
+  await addItemToChar('armor', 'Buckler', 'off_hand', { skipPurchase: true });
+  const bk = c.items[c.items.length - 1];
+  bk.mastercraft = { bonus: 1, target: 'defense' };
+  __routes.length = 0;
+  __routes.push([/how does it come/, __buy]);
+  __routes.push([/How is the difference met/, (opts) => opts.find(o => o.startsWith('🎁'))]);
+  __confirms.length = 0; __confirms.push(true);
+  _enchantState = { itemId: bk.id, enh: 5, abilities: new Set(), imbued: false };
+  await saveEnchant();
+  const scoped = !!(bk.enchant && bk.enchant.overCap && bk.enchant.overCapScope && bk.enchant.overCapScope.which === 'grade');
+  // raise the grade — the grade excess clears
+  __confirms.length = 0;
+  await setItemMastercraft(bk.id, 3);
+  const quiet = enchantExcessOf(bk, getCatalogueEntry('armor', 'Buckler')) === null;
+  // reforge in Megatanium (TS8 → item ceiling +4): the OLD grade waiver must NOT cover it
+  __confirmLog.length = 0;
+  __confirms.length = 0; __confirms.push(false);   // decline the fresh decision
+  await reforgeArmorItem(bk.id, 'Megatanium');
+  const declined = !bk.alloy && __confirmLog.some(m => /Re-forging in Megatanium/.test(m));
+  // accept it on the second try — the approval records the NEW scope
+  __confirms.length = 0; __confirms.push(true);
+  await reforgeArmorItem(bk.id, 'Megatanium');
+  const ex = enchantExcessOf(bk, getCatalogueEntry('armor', 'Buckler'));
+  const fresh = bk.alloy === 'Megatanium' && !!(ex && ex.approved && bk.enchant.overCapScope.which === 'ts');
+  return (scoped && quiet && declined && fresh) || { scoped, quiet, declined, fresh, scope: bk.enchant && bk.enchant.overCapScope, alloy: bk.alloy };
+});
+
+await t('EQ23-S4. tech alloys on the weapon shelf; unknown keys refused visibly; out-of-era meets the door', async () => {
+  const c = __boot(9);
+  renderGear(); renderWeaponSubstanceSel();
+  const sel = document.getElementById('gear-add-weapon-substance');
+  const hasDuralloy = sel && [...sel.options].some(o => o.value === 'Duralloy');
+  __routes.length = 0; __confirms.length = 0;
+  const sp = await addItemToChar('weapon', 'Spear', 'main_hand', { skipPurchase: true, substance: 'Duralloy' });
+  const stored = sp && sp.substance === 'Duralloy' && effectiveItemTsOf(sp, getCatalogueEntry('weapon', 'Spear')) === 6;
+  // unknown key: refused visibly, item keeps standard make
+  window.__toasts = []; const t0 = window.toast; window.toast = (m) => { __toasts.push(String(m)); };
+  const vb = await addItemToChar('weapon', 'Spear', 'main_hand', { skipPurchase: true, substance: 'Vibranium' });
+  window.toast = t0;
+  const refusedKey = vb && !vb.substance && __toasts.some(m => /Unknown substance/.test(m));
+  // out-of-era: TS0 scenario + Adamantine (TS1) → the GM door; decline → no item
+  const c2 = __boot(0);
+  const n0 = c2.items.length;
+  __confirms.length = 0; __confirms.push(false);
+  await addItemToChar('weapon', 'Spear', 'main_hand', { skipPurchase: true, substance: 'Adamantine' });
+  const doorHeld = c2.items.length === n0 && __confirmLog.some(m => /Out-of-era|Tech Scale 1 substance/.test(m) || /Adamantine is a Tech Scale 1 substance/.test(m));
+  return (hasDuralloy && stored && refusedKey && doorHeld) || { hasDuralloy, stored, refusedKey, doorHeld };
+});
+
+await t('EQ24-S5. the ceiling names the EFFECTIVE TS and the material travels in the name', async () => {
+  const c = __boot(9);
+  const sp = await addItemToChar('weapon', 'Spear', 'main_hand', { skipPurchase: true, substance: 'Duralloy' });
+  sp.mastercraft = { bonus: 3, target: 'attack' };
+  const named = enchantDisplayName(sp) === 'Duralloy Spear' && /Duralloy Spear/.test(itemDisplayName(sp));
+  _enchantState = { itemId: sp.id, enh: 1, abilities: new Set(), imbued: false };
+  renderEnchantModal();
+  const body = (document.getElementById('enchant-modal-body') || {}).innerHTML || '';
+  const attributed = /effective TS6/.test(body) && /Duralloy TS6/.test(body);
+  try { closeEnchantModal(); } catch (e) {}
+  return (named && attributed) || { named, attributed, name: enchantDisplayName(sp) };
+});
+
 // ================= CONTROLS — green before AND after =================
 await t('CTRL-ladders. enchantTsCap TS0→+10 (Adam\'s gavel) · scenario MC caps 1/2/3', () => {
   return (enchantTsCap(0) === 10 && enchantTsCap(2) === 10 && enchantTsCap(3) === 8 && enchantTsCap(9) === 2
