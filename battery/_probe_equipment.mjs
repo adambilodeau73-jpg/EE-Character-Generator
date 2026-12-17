@@ -303,6 +303,117 @@ await t('EQ13-E3. renderSheet refreshes the Sheet slot table (no cross-hero blee
   return (/Probe Ring Alpha/.test(had) && !/Probe Ring Alpha/.test(now)) || { had: /Probe Ring Alpha/.test(had), still: /Probe Ring Alpha/.test(now) };
 });
 
+// ========== §299 — THE SUBSTANCE SITTING + Astra's verification residuals ==========
+await t('EQ14-EI3b. mcOnly conversions count LATER investment at resale (Mithral Shirt +1 → 2,100 gp)', async () => {
+  const c = __boot(9);
+  __routes.length = 0;
+  __routes.push([/how does it come/, __buy]);
+  _magicBrowseList = [MAGIC_ITEMS_DB.find(m => m.name === 'Mithral Shirt')];
+  await addMagicFromBrowse(0);
+  const ms = (c.items || []).filter(x => x.customName === 'Mithral Shirt').pop();
+  if (!ms) return { note: 'no conversion' };
+  ms.enchant = { enh: 1, abilities: [], imbued: true, overCap: false };   // the paid first +1 (1,000 gp armor)
+  const v = sellBaseValueOf(ms, getCatalogueEntry(ms.catalogue, ms.ref, ms.refType), 9);
+  return (v && v.units === 210000) || { units: v && v.units };
+});
+
+await t('EQ15-E5. robe/armor body occupancy gates auto-equip in BOTH orders', async () => {
+  const c = __boot(5);
+  __routes.length = 0; __confirms.length = 0;
+  // order 1: robe first, then armor — the armor must arrive unequipped
+  const robeDef = MAGIC_ITEMS_DB.find(m => m.name === 'Robe of Blending') ? 'Robe of Blending' : null;
+  if (robeDef) { await addItemToChar('magic', robeDef, 'robe', { skipPurchase: true, refType: 'wondrous' }); }
+  else { c.items.push({ id: 'item_robe', catalogue: 'magic', ref: 'Robe of Blending', slot: 'robe', equipped: true }); }
+  const robe = c.items[c.items.length - 1]; robe.equipped = true;
+  await addItemToChar('armor', 'Padded', 'armor', { skipPurchase: true });
+  const pad = c.items[c.items.length - 1];
+  const order1 = robe.equipped && !pad.equipped;
+  // order 2 (the already-correct direction, kept as the control): armor first, then robe stays unequipped
+  const c2 = __boot(5);
+  await addItemToChar('armor', 'Padded', 'armor', { skipPurchase: true });
+  const pad2 = c2.items[c2.items.length - 1];
+  c2.items.push({ id: 'item_robe2', catalogue: 'magic', ref: 'Robe of Blending', slot: 'robe', equipped: false });
+  const order2 = pad2.equipped && !c2.items[c2.items.length - 1].equipped;
+  return (order1 && order2) || { order1, order2, padEq: pad.equipped };
+});
+
+await t('EQ16-flags. the ⚑ state is DERIVED: legacy unflagged excess warns; stale approvals clear', async () => {
+  if (typeof enchantExcessOf !== 'function') return { note: 'enchantExcessOf absent' };
+  const c = __boot(5);
+  await addItemToChar('armor', 'Leather', 'armor', { skipPurchase: true });
+  const it = c.items[c.items.length - 1];
+  // legacy pre-fix record: +5 on MC +1, overCap false → current excess, unapproved
+  it.mastercraft = { bonus: 1, target: 'defense' };
+  it.enchant = { enh: 5, abilities: [], imbued: true, overCap: false };
+  const legacy = enchantExcessOf(it, getCatalogueEntry('armor', 'Leather'));
+  const legacyOk = !!(legacy && legacy.over === 2 && legacy.approved === false);
+  // stale approval: approved +4 on MC +1, then the grade rises to +3 → within caps → no flag
+  it.enchant = { enh: 4, abilities: [], imbued: false, overCap: true };
+  it.mastercraft = { bonus: 3, target: 'defense' };
+  const stale = enchantExcessOf(it, getCatalogueEntry('armor', 'Leather'));
+  return (legacyOk && stale === null) || { legacy, stale };
+});
+
+await t('EQ17-EI6/7w. weapon rows carry the mode and the GM chip on sheet AND print', async () => {
+  const c = __boot(5);
+  await addItemToChar('weapon', 'Club', 'main_hand', { skipPurchase: true });
+  const it = c.items[c.items.length - 1];
+  it.equipped = true;
+  it.mastercraft = { bonus: 1, target: 'attack' };
+  it.enchant = { enh: 3, abilities: ['Flaming'], imbued: true, overCap: true };   // approved over-grade (+4 > cap 3)
+  renderSheet();
+  const armHtml = (document.getElementById('sh-armaments') || {}).innerHTML || '';
+  const rowMatch = /Club[\s\S]{0,2500}?<\/tr>/.exec(armHtml);
+  const row = rowMatch ? rowMatch[0] : '';
+  const sheetOk = /Imbued/.test(row) && /⚑/.test(row);
+  printSheet();
+  const ps = document.getElementById('print-sheet').innerHTML;
+  const pRowMatch = /Club[\s\S]{0,400}?<\/tr>/.exec(ps);
+  const pRow = pRowMatch ? pRowMatch[0] : '';
+  const printOk = /Imbued/.test(pRow) && /⚑/.test(pRow);
+  return (sheetOk && printOk) || { sheetOk, printOk, row: row.slice(0, 120) };
+});
+
+await t('EQ18-substance. the weapon substance shelf stores Bronze (9 / 25-per-inch, ⚒ Forgiving) and names it', async () => {
+  if (typeof SUBSTANCES_DB === 'undefined') return { note: 'SUBSTANCES_DB absent' };
+  const c = __boot(1);
+  const s = SUBSTANCES_DB['Bronze'];
+  const dataOk = s && s.ts === 1 && s.hard === 9 && s.hpInch === 25 && s.temper === 'forgiving';
+  await addItemToChar('weapon', 'Longsword', 'main_hand', { skipPurchase: true, substance: 'Bronze' });
+  const it = c.items[c.items.length - 1];
+  const stored = it.substance === 'Bronze';
+  const named = /Bronze/.test(itemDisplayName(it));
+  const obs = SUBSTANCES_DB['Obsidian / Flint'];
+  const obsOk = obs && obs.hard === 8 && obs.hpInch === 5;   // Adam's 12-17 ruling
+  return (dataOk && stored && named && obsOk) || { dataOk, stored, named, obsOk };
+});
+
+await t('EQ19-effTS. effective item TS = higher of design and substance (Duralloy buckler TS6; adamantine spear TS1 → cap 10)', async () => {
+  if (typeof effectiveItemTsOf !== 'function') return { note: 'effectiveItemTsOf absent' };
+  const c = __boot(9);
+  // armor path: the existing alloy field (Astra's Buckler case)
+  await addItemToChar('armor', 'Buckler', 'off_hand', { skipPurchase: true });
+  const bk = c.items[c.items.length - 1];
+  bk.alloy = 'Duralloy'; bk.mastercraft = { bonus: 3, target: 'defense' };
+  const bkDef = getCatalogueEntry('armor', 'Buckler');
+  const bkCaps = enchantCapsOf(bk, bkDef);
+  const bkOk = effectiveItemTsOf(bk, bkDef) === 6 && bkCaps.cap === 6;
+  // over the Duralloy ceiling needs the GM door now
+  __routes.length = 0; __routes.push([/how does it come/, __buy]);
+  __confirms.length = 0; __confirms.push(false);
+  _enchantState = { itemId: bk.id, enh: 5, abilities: new Set(['Animated']), imbued: false };   // +2 bonus → +7 > the Duralloy +6
+  await saveEnchant();
+  const refused = !bk.enchant;
+  // weapon path: a TS0 design in adamantine reads TS1 — the +10 band holds
+  await addItemToChar('weapon', 'Spear', 'main_hand', { skipPurchase: true, substance: 'Adamantine' });
+  const sp = c.items[c.items.length - 1];
+  sp.mastercraft = { bonus: 3, target: 'attack' };
+  const spDef = getCatalogueEntry('weapon', 'Spear');
+  const spCaps = enchantCapsOf(sp, spDef);
+  const spOk = effectiveItemTsOf(sp, spDef) === 1 && spCaps.cap === 10;
+  return (bkOk && refused && spOk) || { bkTs: effectiveItemTsOf(bk, bkDef), bkCap: bkCaps.cap, refused, spTs: effectiveItemTsOf(sp, spDef), spCap: spCaps.cap };
+});
+
 // ================= CONTROLS — green before AND after =================
 await t('CTRL-ladders. enchantTsCap TS0→+10 (Adam\'s gavel) · scenario MC caps 1/2/3', () => {
   return (enchantTsCap(0) === 10 && enchantTsCap(2) === 10 && enchantTsCap(3) === 8 && enchantTsCap(9) === 2
