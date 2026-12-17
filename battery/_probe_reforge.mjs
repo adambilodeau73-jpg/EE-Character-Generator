@@ -160,7 +160,9 @@ await t('REFORGE-LEGACY-TO-STANDARD', async () => {
   return (it.alloy === 'Megatanium' && g.hardness === 15 && (def.tl === 8 || beforeH !== 15)) || { alloy: it.alloy, h: g.hardness, beforeH, tl: def.tl };
 });
 await t('VERSION-STAMPED', () => {
-  return (CG_VERSION === 'v9.21.1' && document.querySelector('.site-subtitle').textContent.includes('v9.21.1')) || { v: CG_VERSION };
+  // version-agnostic (the GMF-triage pattern): the stamp exists and the
+  // masthead carries it — pinning an exact number breaks every later ship.
+  return (/^v\d+\.\d+\.\d+$/.test(CG_VERSION) && document.querySelector('.site-subtitle').textContent.includes(CG_VERSION)) || { v: CG_VERSION };
 });
 mark('CONSOLE-CLEAN', consoleErrors.length === 0, consoleErrors[0] || '');
 
