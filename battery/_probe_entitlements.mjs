@@ -586,6 +586,22 @@ await t('EN18. PD-15: Second Wind spends nothing while dormant — the action pa
   return (refused && spends) || { refused, spends, ap: c.ap };
 });
 
+// ========== §311b — THE FIELD IMPLEMENTS (Adam's gavel, 12-18) ==========
+await t('EN19. the implement exemption: four bladed designs, TS 0–1 at most — the foundry gets no dispensation', () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN19');
+  c.druidOption = true;
+  const offends = (it) => druidProhibitedEquipped({ items: [Object.assign({ equipped: true, catalogue: 'weapon', gadgets: [] }, it)] });
+  const steelSickle = !offends({ ref: 'Sickle' });                                   // the ordinary make: exempt as printed
+  const steelNamed = !offends({ ref: 'Scythe', substance: 'Steel' });                // TS 1: within the exemption
+  const duralloySickle = !!offends({ ref: 'Sickle', substance: 'Duralloy' });        // the advanced alloy exceeds it
+  const plainStaff = !offends({ ref: 'Quarterstaff' });                              // unmarked wood: the material test passes
+  const duralloyStaff = !!offends({ ref: 'Quarterstaff', substance: 'Duralloy' });   // the 5c ruling, uniform
+  const adamantineDagger = !offends({ ref: 'Dagger', substance: 'Adamantine' });     // TS 1 natural: doubly legal
+  const steelLongsword = !!offends({ ref: 'Longsword', substance: 'Steel' });        // metal outside the implement list
+  return (steelSickle && steelNamed && duralloySickle && plainStaff && duralloyStaff && adamantineDagger && steelLongsword)
+    || { steelSickle, steelNamed, duralloySickle, plainStaff, duralloyStaff, adamantineDagger, steelLongsword };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
