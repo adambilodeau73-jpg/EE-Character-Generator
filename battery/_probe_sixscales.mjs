@@ -29,7 +29,7 @@ const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, 
 
 await page.evaluate(() => {
   window.__mkS = (id, classes, six) => ({
-    id, name: 'Probe ' + id, attrs: [10, 10, 10, 18, 18, 18],
+    id, name: 'Probe ' + id, attrs: [10, 10, 10, 20, 20, 20],   // §308: 20s — the key-score law (10 + tier) now gates the ninth at 19+
     classes, feats: [], mutations: [], talents: [], powers: [], skills: {}, items: [],
     totalLvl: classes.reduce((s, e) => s + (e.level || 0), 0),
     ecl: classes.reduce((s, e) => s + (e.level || 0), 0), xp: 0, xpNext: 1000, apMax: 5,

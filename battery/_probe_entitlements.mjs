@@ -272,6 +272,92 @@ await t('EN6. CE-6: the capacity door fires BEFORE the commit — declined leave
   return (atCap && declined && approved) || { atCap, declined, approved, cap, picked: (c.feats || []).length, i };
 });
 
+// ========== §308 — THE KEY-SCORE LAW (batch 4: PD-4/PD-5; HH pp.95/110, GMG p.163) ==========
+await t('EN7. PD-4: the governing score gates the castable tier — Sorcerer and Psion at 18 meet the door', async () => {
+  const c = __qb([{ name: 'Sorcerer', levels: 20 }], 'EN7');
+  c.attrs[5] = 18;                                             // CHA 18: ninth level needs 19
+  c.powers = [{ name: 'Astral Projection', pool: 'arcane' }];
+  save();
+  const cap18 = getCasterPoolsInfo(c).arcane.maxPowerLvl === 8;
+  const pp0 = getPoolPPState(c, 'arcane').current;
+  __confirms.length = 0; __confirms.push(false);               // decline the door
+  await castPowerAt(0);
+  const refusedFree = getPoolPPState(c, 'arcane').current === pp0;   // a refused action consumes nothing
+  __confirms.length = 0;                                        // approve
+  await castPowerAt(0);
+  const doorLogged = getPoolPPState(c, 'arcane').current < pp0 && (c.gmExceptions || []).some(e => /Astral/.test(e.target));
+  c.attrs[5] = 19; save();
+  const cap19 = getCasterPoolsInfo(c).arcane.maxPowerLvl === 9;      // at 19 the ninth opens, no door
+  // the Psion face of the same law
+  const p = __qb([{ name: 'Psion', levels: 20 }], 'EN7p');
+  p.attrs[3] = 18;
+  p.powers = [{ name: 'Affinity Field', pool: 'psionic' }];
+  save();
+  const psiCap = getCasterPoolsInfo(p).psionic.maxPowerLvl === 8;
+  return (cap18 && refusedFree && doorLogged && cap19 && psiCap)
+    || { cap18, refusedFree, doorLogged, cap19, psiCap };
+});
+
+await t('EN8. PD-4: the prepared paths — the picker clamps at the key score and a held instance meets the door', async () => {
+  const c = __qb([{ name: 'Wizard', levels: 20 }], 'EN8');
+  c.attrs[3] = 19;                                             // INT 19: ninth level legal
+  c.powers = [{ name: 'Astral Projection', pool: 'arcane' }, { name: 'Light', pool: 'arcane' }];
+  save();
+  const stats = computeCasterStats(c);
+  const ctr = stats.arcane.contributors.find(x => x.class === 'Wizard');
+  const key = 'Wizard:' + ctr.level;
+  const at19 = prepEligibleFor(c, { poolName: 'arcane', ctrKey: key, ctr, budget: 99 }).some(e => e.lvl === 9);
+  // the preparation was made at 19 — then INT falls to 18 (Astra's case)
+  c.preparedSlots = { arcane: { [key]: [{ name: 'Astral Projection', dispName: 'Astral Projection', lvl: 9, baseLvl: 9, qty: 1, cast: 0, cost: 17, free: false, metas: [] }] } };
+  c.attrs[3] = 18; save();
+  const stats18 = computeCasterStats(c);
+  const ctr18 = stats18.arcane.contributors.find(x => x.class === 'Wizard');
+  const at18 = !prepEligibleFor(c, { poolName: 'arcane', ctrKey: key, ctr: ctr18, budget: 99 }).some(e => e.lvl === 9);
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'arcane', ctrKey: key, ctr: ctr18, budget: 99 });
+  const rec = c.preparedSlots.arcane[key][0];
+  __confirms.length = 0; __confirms.push(false);               // decline: the instance KEEPS
+  await castPreparedAt(0, 0);
+  const held = rec.cast === 0 && rec.qty === 1;
+  __confirms.length = 0;                                        // approve: released once, logged
+  await castPreparedAt(0, 0);
+  const released = rec.cast === 1;
+  return (at19 && at18 && held && released) || { at19, at18, held, released, cast: rec.cast };
+});
+
+await t('EN9. PD-5 + R7: a Headband qualifies while worn and re-gates when it leaves — knowledge and preps survive', async () => {
+  const c = __qb([{ name: 'Wizard', levels: 20 }], 'EN9');
+  c.attrs[3] = 15;
+  c.items.push({ id: 'hb9', catalogue: 'magic', ref: 'Headband of Intellect', tier: 4, slot: 'head', equipped: true });
+  c.powers = [{ name: 'Astral Projection', pool: 'arcane' }];
+  save();
+  const worn = getCasterPoolsInfo(c).arcane.maxPowerLvl === 9;       // 15 + 4 = 19: the ninth opens
+  const stats = computeCasterStats(c);
+  const ctr = stats.arcane.contributors.find(x => x.class === 'Wizard');
+  const key = 'Wizard:' + ctr.level;
+  c.preparedSlots = { arcane: { [key]: [{ name: 'Astral Projection', dispName: 'Astral Projection', lvl: 9, baseLvl: 9, qty: 1, cast: 0, cost: 17, free: false, metas: [] }] } };
+  c.items.find(x => x.id === 'hb9').equipped = false;                // the item leaves
+  const removed = getCasterPoolsInfo(c).arcane.maxPowerLvl === 8;    // the gate returns to 18... no: bare 15 → 5
+  const bare = getCasterPoolsInfo(c).arcane.maxPowerLvl === 5;       // 15 − 10 = 5 (the honest gate)
+  const rec = c.preparedSlots.arcane[key][0];
+  const stats15 = computeCasterStats(c);
+  const ctr15 = stats15.arcane.contributors.find(x => x.class === 'Wizard');
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'arcane', ctrKey: key, ctr: ctr15, budget: 99 });
+  __confirms.length = 0; __confirms.push(false);
+  await castPreparedAt(0, 0);
+  const prepSurvives = rec.cast === 0 && (c.powers || []).length === 1;   // refused: nothing consumed, knowledge kept
+  c.items.find(x => x.id === 'hb9').equipped = true;                 // the contingency returns
+  const stats19 = computeCasterStats(c);
+  const ctr19 = stats19.arcane.contributors.find(x => x.class === 'Wizard');
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'arcane', ctrKey: key, ctr: ctr19, budget: 99 });
+  __confirms.length = 0;
+  await castPreparedAt(0, 0);
+  const releasesOnce = rec.cast === 1;                               // no door at 19, no free refill
+  return (worn && bare && prepSurvives && releasesOnce) || { worn, bare, removed, prepSurvives, releasesOnce };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
