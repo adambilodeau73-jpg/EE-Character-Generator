@@ -173,6 +173,60 @@ await t('SS3e. a suppressed weapon keeps its CRAFT and loses its dweomer (enh 0,
   return (suppressed && mcStands && home) || { suppressed, mcStands, home };
 });
 
+// ========== §303 — the prep-path residuals (SS-11/SS-12; the ruled laws reach every door) ==========
+await t('SS11. a PREPAID instance cannot release in a suppressed realm — and keeps for the return', async () => {
+  const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 7 }], SIX({ arcane: 5 }));
+  const stats = computeCasterStats(c);
+  const ctr = stats.arcane.contributors.find(x => x.class === 'Wizard');
+  const key = 'Wizard:' + ctr.level;
+  c.preparedSlots = { arcane: { [key]: [{ name: 'Light', dispName: 'Light', qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  // _prepCtrs is a top-level let — assign the binding directly (window.* is a different slot)
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'arcane', ctrKey: key, ctr, budget: (ctr.classPP || 0) + (ctr.classBonusPP || 0) });
+  c.realmOverlay = { axes: { arcane: 0 } };
+  await castPreparedAt(0, 0);
+  const rec = c.preparedSlots.arcane[key][0];
+  const held = rec.cast === 0;
+  delete c.realmOverlay;
+  await castPreparedAt(0, 0);
+  const releasedOnce = rec.cast === 1;
+  await castPreparedAt(0, 0);
+  const noReuse = rec.cast === 1;   // qty 1 — the second click refuses
+  return (held && releasedOnce && noReuse) || { held, releasedOnce, noReuse, cast: rec.cast };
+});
+
+await t('SS12. the preparation picker and doPrepare honor the live ceiling (Astral Projection at AS 1)', async () => {
+  const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }], SIX({ arcane: 1 }));
+  c.powers = [{ name: 'Astral Projection', pool: 'arcane' }, { name: 'Light', pool: 'arcane' }];
+  const stats = computeCasterStats(c);
+  const ctr = stats.arcane.contributors.find(x => x.class === 'Wizard');
+  const pc = { poolName: 'arcane', ctrKey: 'Wizard:' + ctr.level, ctr, budget: (ctr.classPP || 0) + (ctr.classBonusPP || 0) };
+  const at1 = prepEligibleFor(c, pc);
+  const clamped = at1.length > 0 && at1.every(e => e.lvl <= 5) && !at1.some(e => /Astral/.test(e.spell.name) && e.lvl === 9);
+  // the stale-choice door: a level-9 selection declared before the realm
+  // change meets the GM door; declined = nothing committed, nothing charged
+  const astral = SPELLS_DB.find(s => s.name === 'Astral Projection');
+  const pp0 = getPoolPPState(c, 'arcane').current;
+  __confirms.length = 0; __confirms.push(false);
+  await doPrepare(c, pc, { spell: astral, lvl: 9, cost: 17, dispName: 'Astral Projection' }, false);
+  const refused = getPoolPPState(c, 'arcane').current === pp0 && !(c.preparedSlots && c.preparedSlots.arcane && Object.values(c.preparedSlots.arcane).some(l => l.some(r => /Astral/.test(r.name))));
+  // control: at AS 5 the ninth level is offered
+  const c5 = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }], SIX({ arcane: 5 }));
+  c5.powers = [{ name: 'Astral Projection', pool: 'arcane' }];
+  const st5 = computeCasterStats(c5);
+  const ctr5 = st5.arcane.contributors.find(x => x.class === 'Wizard');
+  const at5 = prepEligibleFor(c5, { poolName: 'arcane', ctrKey: 'Wizard:' + ctr5.level, ctr: ctr5, budget: 0 });
+  const control = at5.some(e => /Astral/.test(e.spell.name) && e.lvl === 9);
+  // suppressed pool prepares nothing
+  const c0 = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }], SIX({ arcane: 5 }));
+  c0.powers = [{ name: 'Astral Projection', pool: 'arcane' }];
+  c0.realmOverlay = { axes: { arcane: 0 } };
+  const st0 = computeCasterStats(c0);
+  const ctr0 = st0.arcane.contributors.find(x => x.class === 'Wizard');
+  const none = prepEligibleFor(c0, { poolName: 'arcane', ctrKey: 'Wizard:' + ctr0.level, ctr: ctr0, budget: 0 }).length === 0;
+  return (clamped && refused && control && none) || { clamped, refused, control, none, n1: at1.length };
+});
+
 // ================= CONTROLS =================
 await t('CTRL. all-5s scenario: nothing clamps, nothing suppresses (the battery\'s world)', () => {
   const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }, { name: 'Psion', tier: 'basic', level: 20 }],
