@@ -358,6 +358,54 @@ await t('EN9. PD-5 + R7: a Headband qualifies while worn and re-gates when it le
   return (worn && bare && prepSurvives && releasesOnce) || { worn, bare, removed, prepSurvives, releasesOnce };
 });
 
+// ========== §309 — THE ADVANCEMENT GATES (batch 5: PD-7/PD-8 + CE-8; Adam's R6) ==========
+await t('EN10. PD-7: advancing an existing class re-checks its CONTINUING requirements — warned and recorded', async () => {
+  const c = __qb([{ name: 'Rogue', levels: 6 }], 'EN10');
+  c.classes.push({ name: 'Infiltrator', tier: 'advanced', level: 1 });
+  c.totalLvl = 7;
+  c.skills = Object.assign({}, c.skills, { Hide: 5, 'Move Silently': 6, Disguise: 6 });   // Hide fell below the 6-rank requirement
+  c.feats = (c.feats || []).concat([{ name: 'Stealthy' }]);   // the rest of Infiltrator's slate stays met
+  save();
+  _pendingLevelUp = {
+    char: c,
+    options: [{ kind: 'advance', idx: 1, label: 'Infiltrator (Lvl 1→2)', classRef: c.classes.find(e => e.name === 'Infiltrator') }],
+    choice: null, newClassTier: 'basic', newClassName: null, careerPathException: false,
+    hpRoll: 3, hpDieSize: 8,
+  };
+  _pendingLevelUp.choice = _pendingLevelUp.options[0];
+  lvlupRenderClassChoice();
+  const warned = Array.isArray(_pendingLevelUp.advancePrereqMiss) && _pendingLevelUp.advancePrereqMiss.some(m => /Hide/.test(m));
+  const bodyWarns = /Continuing requirement unmet/.test(document.getElementById('lvlup-body').innerHTML);
+  // restore the ranks: the warning clears — the requirement, not the class, was the problem
+  c.skills.Hide = 6;
+  lvlupRenderClassChoice();
+  const clears = !_pendingLevelUp.advancePrereqMiss;
+  // drop again and COMMIT through the warning: one scoped exception records
+  c.skills.Hide = 5;
+  lvlupRenderClassChoice();
+  const ex0 = (c.gmExceptions || []).length;
+  __confirms.length = 0;
+  lvlupCommit(true);
+  const inf = c.classes.find(e => e.name === 'Infiltrator');
+  const advanced = inf.level === 2;
+  const recorded = (c.gmExceptions || []).some(e => /Continuing Prereq.*Infiltrator/.test(e.target));
+  return (warned && bodyWarns && clears && advanced && recorded)
+    || { warned, bodyWarns, clears, advanced, recorded, miss: _pendingLevelUp && _pendingLevelUp.advancePrereqMiss, ex0 };
+});
+
+await t('EN11. CE-8: a stored class choice quiets when its milestone leaves and returns with it', () => {
+  const c = __qb([{ name: 'Rogue', levels: 10 }], 'EN11');
+  c.classChoices = Object.assign({}, c.classChoices, { 'rog_sa_10': 'Defensive Roll' });
+  const at10 = classChoiceEarned(c, 'rog_sa_10') === true;
+  c.classes.find(e => e.name === 'Rogue').level = 9;
+  const at9 = classChoiceEarned(c, 'rog_sa_10') === false;     // the selector's level left — the counter must not accept a use
+  const kept = c.classChoices['rog_sa_10'] === 'Defensive Roll';  // never deleted
+  c.classes.find(e => e.name === 'Rogue').level = 10;
+  const back = classChoiceEarned(c, 'rog_sa_10') === true;     // recovery wakes it once, no fresh pick owed
+  const unknownKey = classChoiceEarned(c, 'zz_unknown_3') === true;  // unmapped keys never gate (no guessing)
+  return (at10 && at9 && kept && back && unknownKey) || { at10, at9, kept, back, unknownKey };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
