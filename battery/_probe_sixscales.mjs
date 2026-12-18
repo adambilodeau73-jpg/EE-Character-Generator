@@ -386,6 +386,114 @@ await t('SS21. spending survives a capacity swing: 59/62 → 51/54 away → 59/6
   return (carried && ok) || { carried, ok, full, home0: home0.current, away: { c: away.current, m: away.max }, back: { c: back.current, m: back.max } };
 });
 
+// ========== §305 — THE CROSSING RESIDUALS (Astra's SS-23–SS-26, 12-18) ==========
+await t('SS23. a prepaid release above a LIVE ceiling meets the GM door; declined keeps everything', async () => {
+  const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }], SIX({ arcane: 5 }));
+  const stats = computeCasterStats(c);
+  const ctr = stats.arcane.contributors.find(x => x.class === 'Wizard');
+  const key = 'Wizard:' + ctr.level;
+  c.preparedSlots = { arcane: { [key]: [{ name: 'Astral Projection', dispName: 'Astral Projection', lvl: 9, baseLvl: 9, qty: 1, cast: 0, cost: 17, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'arcane', ctrKey: key, ctr, budget: (ctr.classPP || 0) + (ctr.classBonusPP || 0) });
+  const rec = c.preparedSlots.arcane[key][0];
+  // AS 0: the §303 zero-refusal still rules (no door)
+  c.realmOverlay = { axes: { arcane: 0 } };
+  __confirms.length = 0;
+  await castPreparedAt(0, 0);
+  const zeroHeld = rec.cast === 0;
+  // AS 4: the pool LIVES but its ceiling is 5 — the release meets the door
+  c.realmOverlay = { axes: { arcane: 4 } };
+  __confirms.length = 0; __confirms.push(false);
+  await castPreparedAt(0, 0);
+  const declined = rec.cast === 0 && rec.qty === 1;
+  __confirms.length = 0; __confirms.push(true, true, true);
+  await castPreparedAt(0, 0);
+  const approved = rec.cast === 1;
+  const logged = Array.isArray(c.gmExceptions) && c.gmExceptions.some(e => (e.missing || []).some(m => /over the arcane ceiling/.test(m)));
+  return (zeroHeld && declined && approved && logged) || { zeroHeld, declined, approved, logged, cast: rec.cast };
+});
+
+await t('SS24. a Heightened weave carries its governing tier — and dies at the border its base would survive', async () => {
+  // two casters, per Astra's regression design: ordinary third-level Haste
+  // on one, sixth-level Heightened Haste on the other
+  const c1 = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 16 }], SIX({ arcane: 5 }));
+  c1.powers = [{ name: 'Haste', pool: 'arcane' }];
+  __confirms.length = 0; __confirms.push(true, true, true, true);
+  await castPowerAt(0, {});
+  const base = c1.activeEffects && c1.activeEffects.find(a => a.name === 'Haste');
+  const baseOk = !!base && base.lvl === 3;                     // the record carries its tier
+  const c2 = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 16 }], SIX({ arcane: 5 }));
+  applyWiredBuff(c2, 'Haste', 'arcane', 0, null, 6);           // the heightened release, as every caller stamps it
+  const high = c2.activeEffects && c2.activeEffects.find(a => a.name === 'Haste');
+  const highOk = !!high && high.lvl === 6;
+  // AS 4 (ceiling 5): the sixth-level weave dies, the third-level one stands
+  c1.realmOverlay = { axes: { arcane: 4 } };
+  c2.realmOverlay = { axes: { arcane: 4 } };
+  dispelIncompatibleEffects(c1, 'probe');
+  dispelIncompatibleEffects(c2, 'probe');
+  const split = c1.activeEffects.some(a => a.name === 'Haste') && !c2.activeEffects.some(a => a.name === 'Haste');
+  // no revival on return
+  delete c2.realmOverlay;
+  dispelIncompatibleEffects(c2, 'probe-return');
+  const noRevive = !c2.activeEffects.some(a => a.name === 'Haste');
+  return (baseOk && highOk && split && noRevive) || { baseOk, highOk, split, noRevive, baseLvl: base && base.lvl, highLvl: high && high.lvl };
+});
+
+await t('SS25. the ward keeps its own ledger — a blow on the sleeping core is not the ward\'s', async () => {
+  const c = __bootS([{ name: 'Fighter', tier: 'ordinary', level: 4 }], SIX({ arcane: 5 }));
+  await addItemToChar('armor', 'Leather', 'armor', { skipPurchase: true });
+  const it = c.items[c.items.length - 1];
+  it.mastercraft = { bonus: 3, target: 'defense' };
+  it.enchant = { enh: 3, abilities: [], imbued: false, overCap: false };
+  // history A: 5 absorbed by the AWAKE ward
+  it.armorDamage = 5; it.wardDamage = 5;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const aAway = armorItemIntegrity(it);
+  const aPristine = aAway.hp === 10 && aAway.maxHP === 10;
+  delete c.realmOverlay;
+  const aHome = armorItemIntegrity(it);
+  // history B: 5 inflicted while the ward SLEPT (core damage)
+  it.armorDamage = 5; it.wardDamage = 0;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const bAway = armorItemIntegrity(it);
+  const bWounded = bAway.hp === 5 && bAway.maxHP === 10;
+  delete c.realmOverlay;
+  const bHome = armorItemIntegrity(it);
+  const sameAwake = aHome.hp === 35 && bHome.hp === 35;        // both read 35/40 awake
+  // legacy derivation: no ledger → the pre-§305 spillover read
+  it.armorDamage = 35; delete it.wardDamage;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const legacy = armorItemIntegrity(it).hp === 5;              // 35 − 30 ward = 5 core spillover
+  delete c.realmOverlay;
+  return (aPristine && bWounded && sameAwake && legacy) || { aPristine, bWounded, sameAwake, legacy, a: aAway.hp, b: bAway.hp };
+});
+
+await t('SS26. a committed home-scenario edit IS a crossing — the Dispel Law runs once at save', async () => {
+  const c = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 16 }], SIX({ arcane: 5, divine: 5 }));
+  c.activeEffects = [
+    { id: 'h1', name: 'Haste', pool: 'arcane', lvl: 3, effects: [], expires: 'rest' },
+    { id: 'b1', name: 'Bear\'s Endurance', pool: 'divine', lvl: 2, effects: [], expires: 'rest' },
+  ];
+  // emulate the committed edit: old effective vs new effective, then the law
+  const oldEff = effectiveScalesOf(c);
+  const edited = JSON.parse(JSON.stringify(c));
+  edited.sixLevels = { ...edited.sixLevels, arcane: 0 };
+  const newEff = effectiveScalesOf(edited);
+  const changed = ['arcane','divine','mutation','psionic','heroic','tech'].some(k => (oldEff[k] ?? 0) !== (newEff[k] ?? 0));
+  if (changed) dispelIncompatibleEffects(edited, 'the home scenario changed');
+  const hasteGone = !edited.activeEffects.some(a => a.name === 'Haste');
+  const bearStands = edited.activeEffects.some(a => /Bear/.test(a.name));
+  // an explicit VISIT shields the home edit (the overlay still wins)
+  const c2 = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 16 }], SIX({ arcane: 5 }));
+  c2.activeEffects = [{ id: 'h2', name: 'Haste', pool: 'arcane', lvl: 3, effects: [], expires: 'rest' }];
+  c2.realmOverlay = { axes: { arcane: 5 } };
+  const old2 = effectiveScalesOf(c2);
+  c2.sixLevels = { ...c2.sixLevels, arcane: 0 };
+  const new2 = effectiveScalesOf(c2);
+  const shielded = ['arcane','divine','mutation','psionic','heroic','tech'].every(k => (old2[k] ?? 0) === (new2[k] ?? 0));
+  return (changed && hasteGone && bearStands && shielded) || { changed, hasteGone, bearStands, shielded };
+});
+
 // ================= CONTROLS =================
 await t('CTRL. all-5s scenario: nothing clamps, nothing suppresses (the battery\'s world)', () => {
   const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }, { name: 'Psion', tier: 'basic', level: 20 }],
