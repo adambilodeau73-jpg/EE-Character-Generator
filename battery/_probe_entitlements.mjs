@@ -125,10 +125,11 @@ await t('PD6b. class entry counts LEGAL ranks only — over-cap stored values ca
   const bad = checkClassPrereqsFromArray('Marketeer', classes,
     { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
   const refused = bad.met === false && bad.missing.length > 0;
-  // the legitimate road: Rogue 2 (cap 6) with honest sixes qualifies on skills
+  // the legitimate road: Rogue 2's CLASS skills count at the full cap of 6
+  // (Business stays cross-class-capped until Rogue 8 — EN14 proves that leg)
   const ok = checkClassPrereqsFromArray('Marketeer', [{ name: 'Rogue', tier: 'basic', level: 2 }],
     { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
-  const skillRowsMet = (ok.report || []).filter(g => g.options && g.options.some(o => /ranks/.test(o.desc))).every(g => g.met);
+  const skillRowsMet = !(ok.missing || []).some(m => /Bluff|Diplomacy|Gather/.test(m));
   return (refused && skillRowsMet) || { refused, skillRowsMet, missing: bad.missing.slice(0, 4) };
 });
 
@@ -421,7 +422,7 @@ await t('EN12. PD-9: the Ex-Paladin — detected at commit, everything printed w
   await saveCharacter();
   const c2 = chars.find(x => x.id === curId);
   const marked = !!(c2.exClass && c2.exClass['Paladin']);
-  const blocked = getCasterPoolsInfo(c2).divine.maxPowerLvl === 0;
+  const blocked = getCasterPoolsInfo(c2).divine.maxPowerLvl === -1;
   const fearGone = !computeResistances(c2).immune['fear'];
   // restoring the field alone restores NOTHING (the independent cause)
   editCurrentChar();
@@ -429,7 +430,7 @@ await t('EN12. PD-9: the Ex-Paladin — detected at commit, everything printed w
   __confirms.length = 0;
   await saveCharacter();
   const c3 = chars.find(x => x.id === curId);
-  const stillEx = !!(c3.exClass && c3.exClass['Paladin']) && getCasterPoolsInfo(c3).divine.maxPowerLvl === 0;
+  const stillEx = !!(c3.exClass && c3.exClass['Paladin']) && getCasterPoolsInfo(c3).divine.maxPowerLvl === -1;
   // the GM's Atonement: clearing the Conduct entry restores the class
   const idx = (c3.gmExceptions || []).findIndex(e => e.target === 'Conduct (Ex-Paladin)');
   __confirms.length = 0;
@@ -457,7 +458,7 @@ await t('EN13. CE-9: the Druid\'s No-Metal law — warn at equip, casting sleeps
   __confirms.length = 0;                                        // accept the warning
   toggleItemEquipped('dm1');
   const violated = (c.items.find(x => x.id === 'dm1').equipped === true) && !!c.druidAtonement;
-  const sleeps = getCasterPoolsInfo(c).divine.maxPowerLvl === 0;
+  const sleeps = getCasterPoolsInfo(c).divine.maxPowerLvl === -1;
   // a held preparation refuses WITHOUT being consumed
   const stats = computeCasterStats(c);
   const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
@@ -470,7 +471,7 @@ await t('EN13. CE-9: the Druid\'s No-Metal law — warn at equip, casting sleeps
   const prepKept = c.preparedSlots.divine[key][0].cast === 0;
   // removal alone clears NOTHING (the independent cause)
   toggleItemEquipped('dm1');
-  const stillOwed = !!c.druidAtonement && getCasterPoolsInfo(c).divine.maxPowerLvl === 0;
+  const stillOwed = !!c.druidAtonement && getCasterPoolsInfo(c).divine.maxPowerLvl === -1;
   // the GM's Atonement clears it; casting returns
   const idx = (c.gmExceptions || []).findIndex(e => e.target === 'Conduct (Druid Atonement)');
   __confirms.length = 0;
@@ -478,6 +479,111 @@ await t('EN13. CE-9: the Druid\'s No-Metal law — warn at equip, casting sleeps
   const restored = !c.druidAtonement && getCasterPoolsInfo(c).divine.maxPowerLvl > 0;
   return (before && leatherFine && adamantineFine && violated && sleeps && prepKept && stillOwed && restored)
     || { before, leatherFine, adamantineFine, violated, sleeps, prepKept, stillOwed, restored, idx };
+});
+
+// ========== §311 — THE VERIFICATION RESIDUALS (PD-13–PD-18) ==========
+await t('EN14. PD-13: imported over-cap CROSS-CLASS ranks cannot qualify Marketeer — per-skill caps at entry', () => {
+  const classes = [{ name: 'Rogue', tier: 'basic', level: 2 }];
+  // Business is cross-class for a bare Rogue: cap 3 at level 2 — stored 6 counts as 3
+  const r = checkClassPrereqsFromArray('Marketeer', classes,
+    { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
+  const refused = r.met === false && (r.missing || []).some(m => /Business/.test(m));
+  const classRowsOk = !(r.missing || []).some(m => /Bluff|Diplomacy|Gather/.test(m));   // class skills at 6 = legal (full cap 6)
+  // at Rogue 8 the half-cap reaches 6 — the same stored record qualifies on skills
+  const r8 = checkClassPrereqsFromArray('Marketeer', [{ name: 'Rogue', tier: 'basic', level: 8 }],
+    { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
+  const laterOk = !(r8.missing || []).some(m => /Business/.test(m));
+  return (refused && classRowsOk && laterOk) || { refused, classRowsOk, laterOk, missing: r.missing };
+});
+
+await t('EN15. PD-14: an AS 0 visitor cannot qualify for Eldritch Knight — the evaluator reads the effective realm', () => {
+  const c = __qb([{ name: 'Wizard', levels: 7 }], 'EN15');
+  c.attrs[3] = 14;
+  c.feats = (c.feats || []).concat([{ name: 'Martial Weapon Proficiency', param: 'Longsword' }, { name: 'Combat Casting' }]);
+  save();
+  const ctx = { attrs: c.attrs, allegiance: '', align: c.align || '', char: c };
+  const feats = c.feats.map(f => f.name);
+  const home = checkClassPrereqsFromArray('Eldritch Knight', c.classes, c.skills || {}, feats, c.sixLevels, ctx);
+  const homeOk = !(home.missing || []).some(m => /cast/i.test(m));
+  c.realmOverlay = { axes: { arcane: 0 } };
+  const away = checkClassPrereqsFromArray('Eldritch Knight', c.classes, c.skills || {}, feats, c.sixLevels, ctx);
+  const awayRefused = away.met === false && (away.missing || []).some(m => /cast|Arcane/i.test(m));
+  c.realmOverlay = { axes: { arcane: 1 } };
+  const at1 = checkClassPrereqsFromArray('Eldritch Knight', c.classes, c.skills || {}, feats, c.sixLevels, ctx);
+  const at1Ok = !(at1.missing || []).some(m => /cast/i.test(m));   // ceiling 5 ≥ 3rd: capability stands at AS 1
+  delete c.realmOverlay;
+  return (homeOk && awayRefused && at1Ok) || { homeOk, awayRefused, at1Ok, awayMissing: away.missing };
+});
+
+await t('EN16. PD-18: conduct blocks tier ZERO and survives the Prestige advancer — with the honest cause', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN16');
+  c.druidOption = true; c.attrs[4] = 19;
+  c.druidAtonement = { cause: 'Chainmail', at: 'today' };
+  save();
+  const blocked = getCasterPoolsInfo(c).divine.maxPowerLvl === -1;   // below tier 0 — the cantrip door closes too
+  const cause = /Atonement/i.test(getCasterPoolsInfo(c).divine.conductBlocked || '');
+  const stats = computeCasterStats(c);
+  const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const key = 'Cleric:' + ctr.level;
+  const noPrep = prepEligibleFor(c, { poolName: 'divine', ctrKey: key, ctr, budget: 99 }).length === 0;
+  // a held tier-0 instance meets the door; declining keeps it
+  c.preparedSlots = { divine: { [key]: [{ name: 'Create Water', dispName: 'Create Water', lvl: 0, baseLvl: 0, qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: key, ctr, budget: 99 });
+  __confirms.length = 0; __confirms.push(false);
+  await castPreparedAt(0, 0);
+  const cantripHeld = c.preparedSlots.divine[key][0].cast === 0;
+  // the Prestige advancer must not launder the block (her Theurge fixture)
+  c.classes.push({ name: 'Mystic Theurge', tier: 'prestige', level: 2 });
+  c.totalLvl = 11;
+  const stillBlocked = getCasterPoolsInfo(c).divine.maxPowerLvl === -1;
+  // Atonement adjudicated → the full ceiling returns through the advancer
+  delete c.druidAtonement;
+  const restored = getCasterPoolsInfo(c).divine.maxPowerLvl > 0;
+  return (blocked && cause && noPrep && cantripHeld && stillBlocked && restored)
+    || { blocked, cause, noPrep, cantripHeld, stillBlocked, restored, mpl: getCasterPoolsInfo(c).divine.maxPowerLvl };
+});
+
+await t('EN17. PD-16/17: the Gear picker\'s automatic placement meets the conduct gate — and the weapon substance is read', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN17');
+  c.druidOption = true; save();
+  // auto-equip of steel Chainmail: declined = carried, no violation
+  __confirms.length = 0; __confirms.push(false);
+  await addItemToChar('armor', 'Chainmail', 'armor', { skipPurchase: true });
+  const cm = c.items.filter(x => x.ref === 'Chainmail').pop();
+  const declinedCarried = cm && cm.equipped === false && !c.druidAtonement;
+  // the Duralloy Morningstar (substance, not alloy): the gate fires on auto-equip
+  // (queue: true = the TS6-in-TS5 out-of-era door; false = decline the conduct gate)
+  __confirms.length = 0; __confirms.push(true, false);
+  await addItemToChar('weapon', 'Morningstar', 'main_hand', { skipPurchase: true, substance: 'Duralloy' });
+  const ls = c.items.filter(x => x.ref === 'Morningstar').pop();
+  const duralloyGated = ls && ls.equipped === false && !c.druidAtonement;
+  // the Adamantine Longsword is a legal control (R4: actual material governs)
+  __confirms.length = 0;
+  await addItemToChar('weapon', 'Morningstar', 'off_hand', { skipPurchase: true, substance: 'Adamantine' });
+  const la = c.items.filter(x => x.ref === 'Morningstar').pop();
+  const adamantineFine = la && la.equipped === true && !c.druidAtonement;
+  // proceeding through the gate records the violation ONCE
+  __confirms.length = 0;
+  toggleItemEquipped(cm.id);
+  const violatedOnce = cm.equipped === true && !!c.druidAtonement
+    && (c.gmExceptions || []).filter(e => e.target === 'Conduct (Druid Atonement)').length === 1;
+  return (declinedCarried && duralloyGated && adamantineFine && violatedOnce)
+    || { declinedCarried, duralloyGated, adamantineFine, violatedOnce };
+});
+
+await t('EN18. PD-15: Second Wind spends nothing while dormant — the action path asks the operational question', () => {
+  const c = __qb([{ name: 'Tough Hero', levels: 5 }], 'EN18');
+  c.attrs[2] = 14; c.ap = 7;
+  c.talents = [{ name: 'Second Wind' }];
+  save();
+  c.attrDmg = [0, 0, 2, 0, 0, 0];                              // effective CON 12 — the Tough floor fails
+  spendTalentAP('Second Wind', 1);
+  const refused = c.ap === 7;
+  c.attrDmg = [0, 0, 0, 0, 0, 0];                              // recovery: one legal activation, one AP
+  spendTalentAP('Second Wind', 1);
+  const spends = c.ap === 6;
+  return (refused && spends) || { refused, spends, ap: c.ap };
 });
 
 await browser.close();

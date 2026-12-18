@@ -270,9 +270,13 @@ await t('EVASION-UNIFIED', () => {
   const r = {
     monk2: tier(__bt([{ name: 'Monk', levels: 2 }]), evasionTier),
     monk9: tier(__bt([{ name: 'Monk', levels: 9 }]), evasionTier),
-    rogueExplorer: tier(__bt([{ name: 'Rogue', levels: 5 }, { name: 'Explorer', levels: 4 }]), evasionTier),
+    // §311 (PD-13): the per-skill entry cap made the one-step 5→Explorer road
+    // illegal without occupation class-skill picks (Survival/K-E&LS are
+    // cross-class on these bases, capped at 4 by level 5). The debt suite
+    // tests FEATURE TIERS, not entry legality — assemble the classes directly.
+    rogueExplorer: tier((() => { const c = __bt([{ name: 'Rogue', levels: 5 }]); c.classes.push({ name: 'Explorer', tier: 'advanced', level: 4 }); c.totalLvl = 9; return c; })(), evasionTier),
     monkRogue: tier(__bt([{ name: 'Monk', levels: 2 }, { name: 'Rogue', levels: 2 }]), evasionTier),
-    explorerAlone: tier(__bt([{ name: 'Fast Hero', levels: 5 }, { name: 'Explorer', levels: 4 }]), evasionTier),
+    explorerAlone: tier((() => { const c = __bt([{ name: 'Fast Hero', levels: 5 }]); c.classes.push({ name: 'Explorer', tier: 'advanced', level: 4 }); c.totalLvl = 9; return c; })(), evasionTier),
     ud1: tier(__bt([{ name: 'Berserker', levels: 2 }]), uncannyDodgeTier),
     ud2src: tier(__bt([{ name: 'Berserker', levels: 2 }, { name: 'Rogue', levels: 4 }]), uncannyDodgeTier),
   };
