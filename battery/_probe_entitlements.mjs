@@ -33,6 +33,7 @@ await page.evaluate(() => {
   window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
   window.__confirms = [];
   window.confirmModal = async () => (__confirms.length ? __confirms.shift() : true);
+  window.confirm = () => (__confirms.length ? __confirms.shift() : true);
   window.__qb = (steps, name, six) => {
     const r = qdBespokeBuild({ steps, sixLevels: six || { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name, occupation: '' });
     if (!r.ok) throw new Error('build failed: ' + r.reason);
@@ -404,6 +405,79 @@ await t('EN11. CE-8: a stored class choice quiets when its milestone leaves and 
   const back = classChoiceEarned(c, 'rog_sa_10') === true;     // recovery wakes it once, no fresh pick owed
   const unknownKey = classChoiceEarned(c, 'zz_unknown_3') === true;  // unmapped keys never gate (no guessing)
   return (at10 && at9 && kept && back && unknownKey) || { at10, at9, kept, back, unknownKey };
+});
+
+// ========== §310 — CONDUCT (batch 6: PD-9 + CE-9; Adam's R4/R8) ==========
+await t('EN12. PD-9: the Ex-Paladin — detected at commit, everything printed withdraws, only Atonement restores', async () => {
+  const c = __qb([{ name: 'Paladin', levels: 10 }], 'EN12');
+  c.align = 'Lawful Good'; c.attrs[4] = 16; c.attrs[5] = 16; save();
+  const before = getCasterPoolsInfo(c).divine;
+  const castsBefore = before && before.maxPowerLvl > 0;
+  const fearBefore = !!computeResistances(c).immune['fear'];
+  // the alignment betrayal, through the real editor
+  editCurrentChar();
+  document.getElementById('c-align').value = 'Chaotic Evil';
+  __confirms.length = 0;                                        // default-true: warn accepted, crossing etc.
+  await saveCharacter();
+  const c2 = chars.find(x => x.id === curId);
+  const marked = !!(c2.exClass && c2.exClass['Paladin']);
+  const blocked = getCasterPoolsInfo(c2).divine.maxPowerLvl === 0;
+  const fearGone = !computeResistances(c2).immune['fear'];
+  // restoring the field alone restores NOTHING (the independent cause)
+  editCurrentChar();
+  document.getElementById('c-align').value = 'Lawful Good';
+  __confirms.length = 0;
+  await saveCharacter();
+  const c3 = chars.find(x => x.id === curId);
+  const stillEx = !!(c3.exClass && c3.exClass['Paladin']) && getCasterPoolsInfo(c3).divine.maxPowerLvl === 0;
+  // the GM's Atonement: clearing the Conduct entry restores the class
+  const idx = (c3.gmExceptions || []).findIndex(e => e.target === 'Conduct (Ex-Paladin)');
+  __confirms.length = 0;
+  await clearGMException(idx);
+  const restored = !(c3.exClass && c3.exClass['Paladin']) && getCasterPoolsInfo(c3).divine.maxPowerLvl > 0;
+  return (castsBefore && fearBefore && marked && blocked && fearGone && stillEx && restored)
+    || { castsBefore, fearBefore, marked, blocked, fearGone, stillEx, restored, idx };
+});
+
+await t('EN13. CE-9: the Druid\'s No-Metal law — warn at equip, casting sleeps, removal alone clears nothing', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN13');
+  c.druidOption = true; c.attrs[4] = 19; save();
+  const before = getCasterPoolsInfo(c).divine.maxPowerLvl > 0;
+  // a legal kit never warns or flags (R4: leather; Adamantine on a metal design)
+  c.items.push({ id: 'dl1', catalogue: 'armor', ref: 'Leather', slot: 'armor', equipped: false, gadgets: [] });
+  toggleItemEquipped('dl1');
+  const leatherFine = (c.items.find(x => x.id === 'dl1').equipped === true) && !c.druidAtonement;
+  toggleItemEquipped('dl1');
+  c.items.push({ id: 'da1', catalogue: 'armor', ref: 'Chainmail', slot: 'armor', equipped: false, gadgets: [], alloy: 'Adamantine' });
+  toggleItemEquipped('da1');
+  const adamantineFine = (c.items.find(x => x.id === 'da1').equipped === true) && !c.druidAtonement;
+  toggleItemEquipped('da1');
+  // the violation: steel Chainmail, warned, committed
+  c.items.push({ id: 'dm1', catalogue: 'armor', ref: 'Chainmail', slot: 'armor', equipped: false, gadgets: [] });
+  __confirms.length = 0;                                        // accept the warning
+  toggleItemEquipped('dm1');
+  const violated = (c.items.find(x => x.id === 'dm1').equipped === true) && !!c.druidAtonement;
+  const sleeps = getCasterPoolsInfo(c).divine.maxPowerLvl === 0;
+  // a held preparation refuses WITHOUT being consumed
+  const stats = computeCasterStats(c);
+  const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const key = 'Cleric:' + ctr.level;
+  c.preparedSlots = { divine: { [key]: [{ name: 'Alarm', dispName: 'Alarm', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: key, ctr, budget: 99 });
+  __confirms.length = 0; __confirms.push(false);                // decline the over-ceiling door
+  await castPreparedAt(0, 0);
+  const prepKept = c.preparedSlots.divine[key][0].cast === 0;
+  // removal alone clears NOTHING (the independent cause)
+  toggleItemEquipped('dm1');
+  const stillOwed = !!c.druidAtonement && getCasterPoolsInfo(c).divine.maxPowerLvl === 0;
+  // the GM's Atonement clears it; casting returns
+  const idx = (c.gmExceptions || []).findIndex(e => e.target === 'Conduct (Druid Atonement)');
+  __confirms.length = 0;
+  await clearGMException(idx);
+  const restored = !c.druidAtonement && getCasterPoolsInfo(c).divine.maxPowerLvl > 0;
+  return (before && leatherFine && adamantineFine && violated && sleeps && prepKept && stillOwed && restored)
+    || { before, leatherFine, adamantineFine, violated, sleeps, prepKept, stillOwed, restored, idx };
 });
 
 await browser.close();
