@@ -39,6 +39,7 @@ await page.evaluate(() => {
     return r.char;
   };
   window.__editSaveUnchanged = async () => { editCurrentChar(); await saveCharacter(); return chars.find(x => x.id === curId); };
+  window.SIX_ALL5 = () => ({ arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 });
 });
 
 // ================= CE-1 — Skill Focus grants its +3 =================
@@ -96,6 +97,56 @@ await t('CE2b. an EMPTY recorded ledger {} is a real record — it survives the 
   const c2 = await __editSaveUnchanged();
   const stillEmpty = c2.skillsCC && Object.keys(c2.skillsCC).length === 0;
   return stillEmpty === true || { skillsCC: c2.skillsCC };
+});
+
+// ================= PD-6 + CE-7 — the rank gates (Adam's R5) =================
+await t('PD6a. typed over-cap ranks refuse at Save — the Marketeer door closes at the source', async () => {
+  const c = __qb([{ name: 'Rogue', levels: 1 }], 'PD6a');
+  c.attrs[3] = 14; save();
+  renderSkills();
+  const set = (name, v) => { const el = document.getElementById('skr-' + name.replace(/[^a-z0-9]/gi, '_')); if (!el) throw new Error('no input: ' + name); el.value = String(v); };
+  // Astra's exact fixture: 6 in each (caps are 5/5/5 class, 2 cross)
+  set('Bluff', 6); set('Diplomacy', 6); set('Gather Information', 6); set('Survival', 6);   // Survival = cross-class for a Rogue (cap 2)
+  saveSkills();
+  const refused = (c.skills['Bluff'] || 0) !== 6 && (c.skills['Survival'] || 0) !== 6;
+  // legal allocation saves normally
+  renderSkills();
+  set('Bluff', 4); set('Diplomacy', 4); set('Gather Information', 4); set('Survival', 2);
+  saveSkills();
+  const legal = c.skills['Bluff'] === 4 && c.skills['Survival'] === 2;
+  return (refused && legal) || { refused, legal, bluff: c.skills['Bluff'], sv: c.skills['Survival'] };
+});
+
+await t('PD6b. class entry counts LEGAL ranks only — over-cap stored values cannot qualify Marketeer', () => {
+  const classes = [{ name: 'Rogue', tier: 'basic', level: 1 }];
+  // an irregular record claims 6 ranks at level 1 (cap 5): entry must refuse
+  const bad = checkClassPrereqsFromArray('Marketeer', classes,
+    { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
+  const refused = bad.met === false && bad.missing.length > 0;
+  // the legitimate road: Rogue 2 (cap 6) with honest sixes qualifies on skills
+  const ok = checkClassPrereqsFromArray('Marketeer', [{ name: 'Rogue', tier: 'basic', level: 2 }],
+    { 'Bluff': 6, 'Diplomacy': 6, 'Gather Information': 6, 'Knowledge (Business)': 6 }, [], SIX_ALL5());
+  const skillRowsMet = (ok.report || []).filter(g => g.options && g.options.some(o => /ranks/.test(o.desc))).every(g => g.met);
+  return (refused && skillRowsMet) || { refused, skillRowsMet, missing: bad.missing.slice(0, 4) };
+});
+
+await t('PD6c. aggregate SP overspend hard-refuses even when every row is under its cap', async () => {
+  const c = __qb([{ name: 'Rogue', levels: 1 }], 'PD6c');
+  save();
+  const budget = computeSkillPointBudget(c);
+  renderSkills();
+  // fill class skills at the per-row cap (5) until the total clearly exceeds the budget
+  const names = ['Bluff', 'Diplomacy', 'Gather Information', 'Hide', 'Move Silently', 'Listen', 'Search', 'Spot', 'Climb', 'Balance', 'Escape Artist', 'Tumble', 'Open Lock', 'Disable Device', 'Sleight of Hand', 'Appraise'];
+  let planned = 0;
+  for (const n of names) {
+    const el = document.getElementById('skr-' + n.replace(/[^a-z0-9]/gi, '_'));
+    if (el) { el.value = '5'; planned += 5; }
+  }
+  if (planned <= budget) return { note: 'fixture too small', planned, budget };
+  const before = skillPointsSpentOf(c);
+  saveSkills();
+  const after = skillPointsSpentOf(c);
+  return (after === before) || { before, after, budget, planned };
 });
 
 await browser.close();
