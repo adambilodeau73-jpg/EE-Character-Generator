@@ -494,6 +494,37 @@ await t('SS26. a committed home-scenario edit IS a crossing — the Dispel Law r
   return (changed && hasteGone && bearStands && shielded) || { changed, hasteGone, bearStands, shielded };
 });
 
+await t('SS25b. Adam\'s gavels: a core shorn under a sleeping ward STAYS shorn at home; repairs mend the core first', async () => {
+  const c = __bootS([{ name: 'Fighter', tier: 'ordinary', level: 4 }], SIX({ arcane: 5 }));
+  await addItemToChar('armor', 'Leather', 'armor', { skipPurchase: true });
+  const it = c.items[c.items.length - 1];
+  it.mastercraft = { bonus: 3, target: 'defense' };
+  it.enchant = { enh: 3, abilities: [], imbued: false, overCap: false };
+  // 12 damage on the bare core (ward asleep when it landed): core 10 is SHORN
+  it.armorDamage = 12; it.wardDamage = 0;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const asleep = armorItemIntegrity(it);
+  const brokenAway = asleep.broken === true && asleep.destroyed === false;
+  delete c.realmOverlay;
+  const home = armorItemIntegrity(it);
+  const stillShorn = home.broken === true && home.hp === 28;   // the receptacle does not knit because its ward woke
+  // repair 5: the core mends first (12 → 7 core, ward untouched) → whole again
+  it.armorDamage = Math.max(0, it.armorDamage - 5);
+  it.wardDamage = Math.min(it.wardDamage, it.armorDamage);
+  const mended = armorItemIntegrity(it);
+  const coreFirst = mended.broken === false;
+  // ward-order: 35 total / 30 ward → repair 10 → core 0 first, ward keeps 25
+  it.armorDamage = 35; it.wardDamage = 30;
+  it.armorDamage = Math.max(0, it.armorDamage - 10);
+  it.wardDamage = Math.min(it.wardDamage, it.armorDamage);
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const corePristine = armorItemIntegrity(it).hp === 10;       // all 10 went to the core
+  delete c.realmOverlay;
+  const wardKeeps = armorItemIntegrity(it).hp === 15;          // 40 − 25 ward debt
+  return (brokenAway && stillShorn && coreFirst && corePristine && wardKeeps)
+    || { brokenAway, stillShorn, coreFirst, corePristine, wardKeeps, homeHp: home.hp };
+});
+
 // ================= CONTROLS =================
 await t('CTRL. all-5s scenario: nothing clamps, nothing suppresses (the battery\'s world)', () => {
   const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }, { name: 'Psion', tier: 'basic', level: 20 }],
