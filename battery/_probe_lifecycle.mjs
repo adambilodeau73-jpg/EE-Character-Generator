@@ -115,6 +115,81 @@ await t('LC4. an active realm overlay SURVIVES an unchanged edit-save (the merge
   return (!!c.realmOverlay && c.realmOverlay.axes.arcane === 0) || { overlay: c.realmOverlay };
 });
 
+// ========== §302b — batch 2 (CL-4/5/6; the rulings: Adam w/ Claude 12-17/18) ==========
+await t('LC5-CL4. worn CON = healable capacity while worn (supersedes v8.6.0 knowingly)', async () => {
+  let c = __qb('Fighter', 7);
+  const max0 = c.maxHP;
+  c.currentHP = max0 - 7; save();   // a seven-point wound
+  c.items.push({ id: 'am1', catalogue: 'magic', ref: 'Amulet of Health', tier: 4, slot: 'neck', equipped: true });
+  save();
+  const worn = c.maxHP === max0 + 14 && c.currentHP === max0 - 7 + 14;   // +2 mod × 7 levels, wound preserved
+  c.currentHP -= 3; save();   // take 3 while worn
+  c.items.find(x => x.id === 'am1').equipped = false; save();
+  const removed = c.maxHP === max0 && c.currentHP === max0 - 10;   // 65/72 → … → 62/72 shape
+  // suppression cycle: the capacity withdraws at scale 0 and returns ONCE
+  c.items.find(x => x.id === 'am1').equipped = true; save();
+  const reworn = c.maxHP === max0 + 14;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } }; save();
+  const suppressed = c.maxHP === max0;
+  delete c.realmOverlay; save();
+  const returned = c.maxHP === max0 + 14 && c.currentHP === max0 - 10 + 14;
+  return (worn && removed && reworn && suppressed && returned) || { worn, removed, reworn, suppressed, returned, max0, max: c.maxHP, cur: c.currentHP };
+});
+
+await t('LC6-CL5. the CON-damage debit tracks the level — recovery returns the exact wound', async () => {
+  let c = __qb('Fighter', 6);
+  const max0 = c.maxHP;
+  c.currentHP = max0 - 7; save();   // the original seven-point wound
+  if (!Array.isArray(c.attrDmg)) c.attrDmg = [0, 0, 0, 0, 0, 0];
+  c.attrDmg[2] = 2; save();         // CON 13→11: modifier −1 → debit 6 at level 6
+  const debit6 = (max0 - c.maxHP) === 6;
+  c.classes[0].level += 1; c.totalLvl += 1; c.hpRolls.push(6); c.maxHP += 6 + am(c.attrs[2]); c.currentHP += 6 + am(c.attrs[2]); save();
+  const undamagedMax7 = max0 + 6 + am(c.attrs[2]);
+  const debit7 = (undamagedMax7 - c.maxHP) === 7;   // the debit now prices at the NEW level
+  c.attrDmg[2] = 0; save();         // full recovery
+  const woundBack = (c.maxHP - c.currentHP) === 7;   // the original wound, exactly
+  return (debit6 && debit7 && woundBack) || { debit6, debit7, woundBack, max0, max: c.maxHP, cur: c.currentHP };
+});
+
+await t('LC7-CL6. mid-day advancement keeps the day\'s spending (36/41 → 49/54 shape); rest restores', async () => {
+  let c = __qb('Wizard', 7);
+  const st0 = getPoolPPState(c, 'arcane');
+  _drainPoolLedgers(c, 'arcane', 5); save();
+  const spent = getPoolPPState(c, 'arcane');
+  const statsBefore = computeCasterStats(c);
+  c.classes[0].level += 1; c.totalLvl += 1;
+  _migratePPOnAdvance(c, statsBefore); save();
+  const after = getPoolPPState(c, 'arcane');
+  const carried = after.max > st0.max && after.current === after.max - 5;
+  restPP('arcane');
+  const rested = getPoolPPState(c, 'arcane');
+  const full = rested.current === rested.max && rested.max === after.max;
+  return (spent.current === st0.max - 5 && carried && full) || { st0, spent, after, rested };
+});
+
+await t('LC8. the integration capstone: wounded Wizard, spent pool, CON item, into AS 0 and back', async () => {
+  let c = __qb('Wizard', 7);
+  c.powers = [{ name: 'Burning Hands', pool: 'arcane' }];
+  c.items.push({ id: 'am2', catalogue: 'magic', ref: 'Amulet of Health', tier: 4, slot: 'neck', equipped: true });
+  save();
+  const maxWorn = c.maxHP;
+  c.currentHP = maxWorn - 5; save();
+  _drainPoolLedgers(c, 'arcane', 4); save();
+  const ppSpent = getPoolPPState(c, 'arcane').current;
+  c.realmOverlay = { name: 'AS0', axes: { arcane: 0, divine: 0 } }; save();
+  const capWithdrawn = c.maxHP === maxWorn - 14;
+  const ppBefore = getPoolPPState(c, 'arcane').current;
+  await castPowerAt(0);   // suppressed: spends nothing
+  const noSpend = getPoolPPState(c, 'arcane').current === ppBefore;
+  // survive a JSON round-trip (save/transfer)
+  const rt = JSON.parse(JSON.stringify(c));
+  const kept = rt.powers.length === 1 && rt.items.some(i => i.id === 'am2') && !!rt.realmOverlay;
+  delete c.realmOverlay; save();
+  const back = c.maxHP === maxWorn && getPoolPPState(c, 'arcane').current === ppSpent;   // no free rest
+  const woundHeld = (c.maxHP - c.currentHP) === 5 + 0;   // the wound rode through (capacity moved both ways)
+  return (capWithdrawn && noSpend && kept && back && woundHeld) || { capWithdrawn, noSpend, kept, back, woundHeld };
+});
+
 const pass = results.filter(r => r.pass).length;
 console.log(`\n${pass}/${results.length} checks passed${consoleErrors.length ? ` · console errors: ${consoleErrors.length}` : ' · 0 console errors'}`);
 if (consoleErrors.length) console.log(consoleErrors.slice(0, 5).join('\n'));
