@@ -31,9 +31,10 @@ const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, 
 
 await page.evaluate(() => {
   window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
-  window.confirmModal = async () => true;
-  window.__qb = (steps, name) => {
-    const r = qdBespokeBuild({ steps, sixLevels: { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name, occupation: '' });
+  window.__confirms = [];
+  window.confirmModal = async () => (__confirms.length ? __confirms.shift() : true);
+  window.__qb = (steps, name, six) => {
+    const r = qdBespokeBuild({ steps, sixLevels: six || { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name, occupation: '' });
     if (!r.ok) throw new Error('build failed: ' + r.reason);
     chars.length = 0; chars.push(r.char); curId = r.char.id; save();
     return r.char;
@@ -147,6 +148,128 @@ await t('PD6c. aggregate SP overspend hard-refuses even when every row is under 
   saveSkills();
   const after = skillPointsSpentOf(c);
   return (after === before) || { before, after, budget, planned };
+});
+
+// ========== §307 — THE ENTITLEMENTS ENGINE (batch 3: CE-3/4/5/6 + PD-1/2/3 + R3) ==========
+await t('EN1. PD-1: feat USE reads effective scores — Dodge and the declared stance stand down at 12, wake at 14', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'EN1');
+  c.attrs[0] = 14; c.attrs[1] = 14;
+  c.feats = (c.feats || []).concat([{ name: 'Power Attack' }, { name: 'Dodge' }]);
+  c.combatDecl = { pa: 1, ce: 0 };
+  const acRows = () => ((buildFeatBonuses(c)['ac']) || []).filter(r => /Dodge/.test(r.label)).length;
+  const home = acRows() === 1 && combatDecl(c).pa === 1;
+  c.attrDmg = [2, 2, 0, 0, 0, 0];                              // effective STR/DEX 12
+  const dodgeSleeps = acRows() === 0;
+  const stanceStands = combatDecl(c).pa === 0;                 // neither penalty nor benefit
+  const declKept = (c.combatDecl.pa || 0) === 1;               // the record survives
+  const cleave = checkFeatPrereqs('Cleave', c);
+  const cleaveWarns = cleave.met === false;                    // acquisition reads effective too
+  c.attrDmg = [0, 0, 0, 0, 0, 0];
+  const wakes = acRows() === 1 && combatDecl(c).pa === 1;      // once, no duplication
+  return (home && dodgeSleeps && stanceStands && declKept && cleaveWarns && wakes)
+    || { home, dodgeSleeps, stanceStands, declKept, cleaveWarns, wakes };
+});
+
+await t('EN2. PD-2: removal severs the chain; dormancy does not — the Dodge line', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'EN2');
+  c.attrs[1] = 18;
+  c.feats = (c.feats || []).concat([{ name: 'Dodge' }, { name: 'Improved Dodge' }, { name: 'Advanced Dodge' }]);
+  const acTotal = () => ((buildFeatBonuses(c)['ac']) || []).filter(r => /Dodge/.test(r.label)).reduce((s, r) => s + r.value, 0);
+  const full = acTotal() === 3;
+  // REMOVAL: Dodge off the record → the whole line sleeps (unanchored)
+  const saved = c.feats;
+  c.feats = c.feats.filter(f => f.name !== 'Dodge');
+  const severed = acTotal() === 0;
+  c.feats = saved;
+  const restored = acTotal() === 3;
+  // DORMANCY: DEX 16 — Dodge (13) and Improved (15) stand, Advanced (17)
+  // sleeps on its OWN requirement; the dormant chain still anchors
+  c.attrDmg = [0, 2, 0, 0, 0, 0];
+  const graded = acTotal() === 2;
+  c.attrDmg = [0, 0, 0, 0, 0, 0];
+  return (full && severed && restored && graded) || { full, severed, restored, graded };
+});
+
+await t('EN3. PD-3 + R3: the Melee Smash tree — removal cascades, and the Strong Hero floor sleeps the tree', () => {
+  const c = __qb([{ name: 'Strong Hero', levels: 5 }], 'EN3');
+  c.attrs[0] = Math.max(c.attrs[0], 14);
+  c.talents = [{ name: 'Melee Smash' }, { name: 'Improved Melee Smash' }, { name: 'Advanced Melee Smash' }];
+  const dmg = () => ((buildTalentBonuses(c)['meleeDamage']) || []).reduce((s, r) => s + (r.value || 0), 0);
+  const full = dmg() === 3;
+  const saved = c.talents;
+  c.talents = saved.filter(t => t.name !== 'Melee Smash');       // remove the base → all sleep (1d8+3)
+  const baseGone = dmg() === 0;
+  c.talents = saved.filter(t => t.name !== 'Improved Melee Smash'); // remove the middle → base stands (1d8+4)
+  const midGone = dmg() === 1;
+  c.talents = saved;
+  const back = dmg() === 3;
+  // Adam's R3 floor: effective STR below the Strong Hero's entry 13 → the tree sleeps
+  c.attrDmg = [c.attrs[0] - 12, 0, 0, 0, 0, 0];
+  const floored = dmg() === 0;
+  c.attrDmg = [0, 0, 0, 0, 0, 0];
+  const wakes = dmg() === 3;
+  return (full && baseGone && midGone && back && floored && wakes)
+    || { full, baseGone, midGone, back, floored, wakes };
+});
+
+await t('EN4. CE-3 + CE-4: the Rogue Bonus Feat counts — in BOTH calculators, only while its milestone is earned', () => {
+  const c = __qb([{ name: 'Rogue', levels: 10 }], 'EN4');
+  const b0 = getFeatBudget(c).total, k0 = getFeatSlotBreakdown(c).totalCapacity;
+  c.classChoices = Object.assign({}, c.classChoices, { 'rog_sa_10': 'Bonus Feat' });
+  const b1 = getFeatBudget(c).total, k1 = getFeatSlotBreakdown(c).totalCapacity;
+  const counted = b1 === b0 + 1 && k1 === k0 + 1;              // both moved, in step
+  c.classes.find(e => e.name === 'Rogue').level = 9;           // the milestone leaves
+  const b2 = getFeatBudget(c), k2 = getFeatSlotBreakdown(c);
+  const quiet = !b2.sources.some(s => /Bonus Feat/.test(s.label)) && !k2.classBonus.some(s => /Bonus Feat/.test(s.featureName));
+  c.classes.find(e => e.name === 'Rogue').level = 10;
+  const returns = getFeatBudget(c).total === b1;
+  // the prestige menu picks ride the same list (Astra's Archmage case)
+  c.classes.push({ name: 'Archmage', tier: 'prestige', level: 1 });
+  c.classChoices['arc_ha_1'] = 'Arcane Mastery (bonus Magic feat) — 0 PP';
+  const b3 = getFeatBudget(c).total, k3 = getFeatSlotBreakdown(c).totalCapacity;
+  const prestige = b3 === b1 + 1 && k3 === k1 + 1;
+  return (counted && quiet && returns && prestige) || { counted, quiet, returns, prestige, b0, b1, k0, k1, b3, k3 };
+});
+
+await t('EN5. CE-5: a legal talent-for-feat exchange records NO violation and both budgets agree', async () => {
+  const c = __qb([{ name: 'Strong Hero', levels: 6 }], 'EN5');
+  // the Super-Hero levels ride directly on the record (its 20-MP entry gate
+  // is out of this row's scope — the flex math reads the class array)
+  c.classes.push({ name: 'Super-Hero', tier: 'advanced', level: 2 });
+  c.totalLvl = 8;
+  c.heroesGiftChoice = 'feat';
+  c.attrs[0] = Math.max(c.attrs[0], 14);
+  c.talents = [{ name: 'Melee Smash' }, { name: 'Improved Melee Smash' }, { name: 'Advanced Melee Smash' }];
+  save();
+  const tb = getTalentBudget(c);
+  if (!(tb.remaining <= 0 && tb.flexMax > tb.flexUsed)) return { note: 'fixture not at capacity', tb };
+  const fb0 = getFeatBudget(c).total, kb0 = getFeatSlotBreakdown(c).totalCapacity;
+  const exBefore = (c.gmExceptions || []).length;
+  __confirms.length = 0;                                        // default-true confirms the exchange
+  await addTalentFromBrowser('Ignore Hardness');
+  const added = (c.talents || []).some(t => t.name === 'Ignore Hardness');
+  const noViolation = (c.gmExceptions || []).length === exBefore;
+  const fb1 = getFeatBudget(c).total, kb1 = getFeatSlotBreakdown(c).totalCapacity;
+  const bothPaid = fb1 === fb0 - 1 && kb1 === kb0 - 1;          // the conversion costs ONE bonus-feat slot in BOTH views
+  return (added && noViolation && bothPaid) || { added, noViolation, bothPaid, fb0, fb1, kb0, kb1, ex: c.gmExceptions };
+});
+
+await t('EN6. CE-6: the capacity door fires BEFORE the commit — declined leaves nothing, approved logs one exception', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 1 }], 'EN6');
+  c.race = 'Human'; save();
+  const cap = getFeatBudget(c).remaining;
+  const fill = ['Alertness', 'Iron Will', 'Great Fortitude', 'Lightning Reflexes', 'Improved Initiative', 'Toughness', 'Endurance'];
+  let i = 0;
+  for (; i < fill.length && getFeatBudget(c).remaining > 0; i++) { __confirms.length = 0; await addFeatToChar(fill[i]); }
+  const atCap = getFeatBudget(c).remaining === 0 && cap > 0;
+  const n0 = (c.feats || []).length, ex0 = (c.gmExceptions || []).length;
+  __confirms.length = 0; __confirms.push(false);                // decline the door
+  await addFeatToChar(fill[i]);
+  const declined = (c.feats || []).length === n0 && (c.gmExceptions || []).length === ex0;
+  __confirms.length = 0;                                        // approve
+  await addFeatToChar(fill[i]);
+  const approved = (c.feats || []).length === n0 + 1 && (c.gmExceptions || []).some(e => /over budget/.test(e.target));
+  return (atCap && declined && approved) || { atCap, declined, approved, cap, picked: (c.feats || []).length, i };
 });
 
 await browser.close();

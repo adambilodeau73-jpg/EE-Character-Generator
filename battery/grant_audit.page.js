@@ -8,7 +8,15 @@
 const ATTR = { Str: 0, Dex: 1, Con: 2, Int: 3, Wis: 4, Cha: 5 };
 const mkBase = () => {
   const r = qdBespokeBuild({ steps: [{ name: 'Fighter', levels: 4 }, { name: 'Expert', levels: 2 }], sixLevels: { arcane: 5, divine: 5, heroic: 5, mutation: 5, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name: 'Grant Audit', occupation: '' });
-  const c = r.char; c.skills = {}; for (const s of SKILLS) c.skills[s.n] = 2; return c;
+  const c = r.char; c.skills = {}; for (const s of SKILLS) c.skills[s.n] = 2;
+  // §307: the fixture is a QUALIFIED owner — the entitlements engine now
+  // sleeps a Hero-class talent whose class attribute floor (attrMin 13) or
+  // named prerequisite fails, so a bare 10s fixture would read every Hero
+  // talent as silent. The audit's question is "does a legitimate grant move
+  // an engine output", so the fixture qualifies for everything: all six
+  // attributes 18, and probe() grants the prereq chain where one is named.
+  c.attrs = [18, 18, 18, 18, 18, 18];
+  return c;
 };
 const LOADOUTS = [[{ id: 'ga-sw', catalogue: 'weapon', ref: 'Longsword', slot: 'main_hand', equipped: true, gadgets: [] }], [{ id: 'ga-bow', catalogue: 'weapon', ref: 'Longbow', slot: 'main_hand', equipped: true, gadgets: [] }], []];
 const fp = (c) => {
@@ -45,13 +53,38 @@ const moved = (c) => { const f1 = fp(c); return Object.keys(f0).some(k => f0[k] 
 const rows = [];
 // forceClaim: a grant that carries a chosen feat/skill IS a claim even when its
 // text names no number (the Feat Implant that hid Rhad's Dodge said none).
-const probe = (key, text, apply, forceClaim, structuredOnly) => { const c = mkBase(); apply(c); rows.push({ key, claim: !!forceClaim || (!structuredOnly && claims(text)), visible: moved(c), d: (text || '').slice(0, 140) }); };
+// §307: `pre` runs on BOTH the baseline and the granted fixture — used to
+// grant a talent's named prerequisite chain so the audited entry's OWN
+// contribution is what moves (the engine now sleeps an unanchored talent,
+// so a chained talent granted alone would read as silent; and the chain in
+// the baseline keeps its contributions out of the delta).
+const probe = (key, text, apply, forceClaim, structuredOnly, pre) => {
+  const c = mkBase();
+  let base = f0;
+  if (pre) { const cb = mkBase(); pre(cb); base = fp(cb); pre(c); }
+  apply(c);
+  const f1 = fp(c);
+  const visible = Object.keys(base).some(k => base[k] !== f1[k]);
+  rows.push({ key, claim: !!forceClaim || (!structuredOnly && claims(text)), visible, d: (text || '').slice(0, 140) });
+};
 for (const ft of FEATS_DB) probe('feat:' + ft.n, ft.d, c => {
   const rec = { name: ft.n };
   if (ft.param) { const pk = ft.param.param_kind || ''; rec.param = /weapon/i.test(pk) ? 'Longsword' : /skill/i.test(pk) ? 'Hide' : (ft.param.classes || ft.param.options || [])[0]; }
   c.feats.push(rec);
 });
-for (const tl of TALENTS_DB) probe('talent:' + tl.n, tl.d, c => { c.talents = c.talents || []; c.talents.push({ name: tl.n, param: tl.takeable === 'multiple' ? 'Hide' : undefined }); if (typeof reconcileTalentHp === 'function') reconcileTalentHp(c); });
+const talentChainPre = (tl) => (c) => {
+  c.talents = c.talents || [];
+  const add = (nm, depth) => {
+    if (depth > 4) return;
+    const t = TALENTS_DB.find(x => x.n === nm); if (!t) return;
+    for (const g of (t.prereqs || [])) {
+      const o = g.find(x => x.type === 'talent');
+      if (o && !c.talents.some(x => x.name === o.name)) { add(o.name, depth + 1); c.talents.push({ name: o.name }); }
+    }
+  };
+  add(tl.n, 0);
+};
+for (const tl of TALENTS_DB) probe('talent:' + tl.n, tl.d, c => { c.talents = c.talents || []; c.talents.push({ name: tl.n, param: tl.takeable === 'multiple' ? 'Hide' : undefined }); if (typeof reconcileTalentHp === 'function') reconcileTalentHp(c); }, undefined, undefined, talentChainPre(tl));
 for (const cy of CYBERNETICS_DB) probe('cyber:' + cy.n, cy.d, c => { c.cybernetics = [{ n: cy.n, param: cy.n === 'Feat Implant' ? 'Alertness' : (cy.n === 'Skill Implant' ? 'Hide' : undefined) }]; if (typeof syncCyberFeats === 'function') syncCyberFeats(c); }, ['Feat Implant', 'Skill Implant', 'Psi Implant'].includes(cy.n));
 for (const m of MUTATIONS_DB) probe('mutation:' + m.name, (m.benefit || '') + ' ' + (m.drawback || ''), c => {
   c.mutations = [/\[Attribute\]/.test(m.name) ? { name: m.name, kind: 'attribute', attr: 'STR' } : { name: m.name }];
