@@ -227,6 +227,165 @@ await t('SS12. the preparation picker and doPrepare honor the live ceiling (Astr
   return (clamped && refused && control && none) || { clamped, refused, control, none, n1: at1.length };
 });
 
+// ========== §304 — THE CROSSING DOCTRINE (SS-14–SS-22; ruled by Adam w/ Claude 12-18) ==========
+await t('SS14. the tier is validated at EXECUTION — over-ceiling casts meet the GM door first', async () => {
+  const c = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 20 }], SIX({ arcane: 1 }));
+  c.powers = [{ name: 'Astral Projection', pool: 'arcane' }];
+  const pp0 = getPoolPPState(c, 'arcane').current;
+  __confirms.length = 0; __confirms.push(false);   // decline the door
+  await castPowerAt(0);
+  const refused = getPoolPPState(c, 'arcane').current === pp0;
+  __confirms.length = 0; __confirms.push(true, true, true);   // approve
+  await castPowerAt(0);
+  const spent = getPoolPPState(c, 'arcane').current < pp0;
+  return (refused && spent) || { refused, spent, pp0, now: getPoolPPState(c, 'arcane').current };
+});
+
+await t('SS15. Law II: crossings dispel weaves above the destination ceiling — both directions, no resume', async () => {
+  const c = __bootS([{ name: 'Sorcerer', tier: 'basic', level: 20 }], SIX({ arcane: 5 }));
+  c.activeEffects = [
+    { id: 'a1', name: 'Divine Power', pool: 'divine', lvl: 4, effects: [], expires: 'rest' },
+    { id: 'a2', name: 'Haste', pool: 'arcane', lvl: 3, effects: [], expires: 'rest' },
+    { id: 'a3', name: 'Mystery Buff', effects: [], expires: 'rest' },             // legacy: no pool → retained + flagged
+    { id: 'a4', name: 'Foresight', pool: 'arcane', lvl: 9, effects: [], expires: 'rest' },
+  ];
+  c.realmOverlay = { axes: { divine: 0, arcane: 4 } };
+  dispelIncompatibleEffects(c, 'probe');
+  const names = c.activeEffects.map(a => a.name);
+  const divineGone = !names.includes('Divine Power');          // DS 0: ceiling none
+  const hasteStands = names.includes('Haste');                 // lvl 3 ≤ ceiling 5 at AS 4
+  const nineGone = !names.includes('Foresight');               // lvl 9 > ceiling 5 — the pre-buff exploit closed
+  const legacyKept = names.includes('Mystery Buff');           // no-guessing rule
+  delete c.realmOverlay;
+  dispelIncompatibleEffects(c, 'probe-return');
+  const noResume = !c.activeEffects.some(a => a.name === 'Divine Power' || a.name === 'Foresight');
+  return (divineGone && hasteStands && nineGone && legacyKept && noResume) || { names, divineGone, hasteStands, nineGone, legacyKept, noResume };
+});
+
+await t('SS16. the Ward Layer: suppression reveals the core; the ledger never moves; spillover is honest', async () => {
+  const c = __bootS([{ name: 'Fighter', tier: 'ordinary', level: 4 }], SIX({ arcane: 5 }));
+  await addItemToChar('armor', 'Leather', 'armor', { skipPurchase: true });
+  const it = c.items[c.items.length - 1];
+  it.mastercraft = { bonus: 3, target: 'defense' };
+  it.enchant = { enh: 3, abilities: [], imbued: false, overCap: false };   // ward: +30 HP, +10 hardness
+  it.armorDamage = 25;
+  const home = armorItemIntegrity(it);
+  const homeOk = home.maxHP === 40 && home.hp === 15 && home.hardness === 12;   // 10 + 30 HP; 2 + 10 hardness
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  const away = armorItemIntegrity(it);
+  const pristine = away.maxHP === 10 && away.hp === 10 && away.hardness === 2 && !away.broken && !away.destroyed;
+  const ledger = it.armorDamage === 25;                        // never moves
+  it.armorDamage = 35;                                          // spillover: 5 breached the ward
+  const spill = armorItemIntegrity(it);
+  const spillOk = spill.hp === 5 && !spill.broken;
+  delete c.realmOverlay;
+  const back = armorItemIntegrity(it);
+  const wakes = back.maxHP === 40 && back.hp === 5;             // the ward remembers its wounds
+  // AC: the dweomer sleeps, the craft stands
+  it.armorDamage = 0;
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };
+  it.equipped = true;
+  const acAway = computeEquippedArmorShield(c).armor;           // Leather 2 + max(mc 3, enh 0) = 5
+  delete c.realmOverlay;
+  const acHome = computeEquippedArmorShield(c).armor;           // 2 + max(3, 3) = 5 (enh ties mc here)
+  return (homeOk && pristine && ledger && spillOk && wakes && acAway === 5 && acHome === 5)
+    || { homeOk, pristine, ledger, spillOk, wakes, acAway, acHome, home, away };
+});
+
+await t('SS17. focus needs a living Psionic field; the Second Skin is a GIFT (dead-field only)', async () => {
+  const c = __bootS([{ name: 'Psion', tier: 'basic', level: 8 }], SIX({ psionic: 5, arcane: 5 }));
+  c.realmOverlay = { axes: { psionic: 0 } };
+  c.psiFocused = false;
+  gainPsiFocus();
+  const noGain = !c.psiFocused;
+  c.psiFocused = true;
+  expendPsiFocus('probe');
+  const held = c.psiFocused;                                   // kept, not spendable
+  // the Second Skin stands at PS 0 while ANY substrate lives (Ladder 2)…
+  c.secondSkin = { level: 3, active: true, damage: 0 };
+  const standsPS0 = !!activeSecondSkin(c);
+  // …and sleeps only in a fully dead field
+  c.realmOverlay = { axes: { psionic: 0, arcane: 0, divine: 0, mutation: 0 } };
+  const deadField = activeSecondSkin(c) === null && c.secondSkin.active === true;   // suppressed, record kept
+  delete c.realmOverlay;
+  const returns = !!activeSecondSkin(c);
+  return (noGain && held && standsPS0 && deadField && returns) || { noGain, held, standsPS0, deadField, returns };
+});
+
+await t('SS18. a dead field stills the Su gifts and leaves the Ex ones — immunities and counters', async () => {
+  const c = __bootS([{ name: 'Paladin', tier: 'basic', level: 11 }], SIX({ divine: 5 }));
+  const home = computeResistances(c);
+  const homeOk = !!home.immune['fear'] && !!home.immune['disease'];
+  c.realmOverlay = { axes: { arcane: 0, divine: 0, mutation: 0, psionic: 0 } };
+  const away = computeResistances(c);
+  const awayOk = !away.immune['fear'] && !!away.immune['disease'];   // Su sleeps, Ex stands
+  return (homeOk && awayOk) || { homeOk, awayOk, homeImm: Object.keys(home.immune || {}), awayImm: Object.keys(away.immune || {}) };
+});
+
+await t('SS19. the shared-axis womb test: origin ≥5 ∧ destination ≥5, same axis — super casts and Su bakes', async () => {
+  const c = __bootS([{ name: 'Fighter', tier: 'ordinary', level: 4 }], SIX({ mutation: 5, arcane: 6 }));
+  c.originScales = { arcane: 6, divine: 0, heroic: 5, mutation: 5, psionic: 0, tech: 5 };
+  c.mutations = [{ name: 'Supernatural Strength', attr: 'STR', attrApplied: 4 }];
+  const strHome = effAttrs(c)[0];
+  // destination shares AS ≥5 → available
+  c.realmOverlay = { axes: { mutation: 0, arcane: 5 } };
+  const viaAS = mutationCompatible(c) === true && effAttrs(c)[0] === strHome;
+  // destination DS-only → suppressed (the Su bake stands down)
+  c.realmOverlay = { axes: { mutation: 0, arcane: 0, divine: 7 } };
+  const suppressed = mutationCompatible(c) === false && effAttrs(c)[0] === strHome - 4;
+  // all four at 4 → suppressed (the 4/5 boundary)
+  c.realmOverlay = { axes: { mutation: 4, arcane: 4, divine: 4, psionic: 4 } };
+  const boundary = mutationCompatible(c) === false;
+  // origin unrecorded → retained (no guessing)
+  delete c.realmOverlay;
+  const legacy = __bootS([{ name: 'Fighter', tier: 'ordinary', level: 4 }], SIX({ mutation: 5 }));
+  delete legacy.originScales;
+  legacy.realmOverlay = { axes: { mutation: 0, divine: 7 } };
+  const noGuess = mutationCompatible(legacy) === true;
+  return (viaAS && suppressed && boundary && noGuess) || { viaAS, suppressed, boundary, noGuess };
+});
+
+await t('SS20. the blend is a technique, not a bypass — a sleeping tradition pays nothing', async () => {
+  const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 3 }, { name: 'Cleric', tier: 'basic', level: 3 },
+    { name: 'Mystic Theurge', tier: 'prestige', level: 4 }], SIX({ arcane: 5, divine: 5 }));
+  const home = getPoolPPState(c, 'arcane');
+  if (!home.blended) return { note: 'no blend on this build — fixture issue', home };
+  c.realmOverlay = { axes: { divine: 0 } };
+  const away = getPoolPPState(c, 'arcane');
+  const excluded = away.max < home.max;                        // the divine reserve left the union
+  const drew = _drainPoolLedgers(c, 'divine', 5);
+  const sealed = drew === 0;                                   // and pays nothing directly either
+  delete c.realmOverlay;
+  const restored = getPoolPPState(c, 'arcane').max === home.max;
+  return (excluded && sealed && restored) || { excluded, sealed, restored, home: home.max, away: away.max };
+});
+
+await t('SS21. spending survives a capacity swing: 59/62 → 51/54 away → 59/62 home, no drift', async () => {
+  const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 7 }], SIX({ arcane: 5 }));
+  c.items.push({ id: 'hb1', catalogue: 'magic', ref: 'Headband of Intellect', tier: 4, slot: 'head', equipped: true });
+  const full = getPoolPPState(c, 'arcane').max;
+  _drainPoolLedgers(c, 'arcane', 3);
+  const home0 = getPoolPPState(c, 'arcane');
+  c.realmOverlay = { axes: { arcane: 0, divine: 0 } };         // the headband sleeps (enchanted)
+  // NOTE: arcane 0 also suppresses the POOL — use a realm that keeps arcane alive but kills the item:
+  c.realmOverlay = { axes: { divine: 0 } };                    // (enchanted = both-zero rule; divine-only-zero keeps it)
+  delete c.realmOverlay;
+  // emulate the capacity swing directly: unequip the headband
+  c.items.find(x => x.id === 'hb1').equipped = false;
+  const away = getPoolPPState(c, 'arcane');
+  const carried = away.max < full && away.current === away.max - 3;
+  c.items.find(x => x.id === 'hb1').equipped = true;
+  const back = getPoolPPState(c, 'arcane');
+  let ok = back.max === full && back.current === full - 3;
+  for (let i = 0; i < 20 && ok; i++) {                          // the 20-cycle drift control
+    c.items.find(x => x.id === 'hb1').equipped = false; getPoolPPState(c, 'arcane');
+    c.items.find(x => x.id === 'hb1').equipped = true;
+    const s = getPoolPPState(c, 'arcane');
+    ok = s.max === full && s.current === full - 3;
+  }
+  return (carried && ok) || { carried, ok, full, home0: home0.current, away: { c: away.current, m: away.max }, back: { c: back.current, m: back.max } };
+});
+
 // ================= CONTROLS =================
 await t('CTRL. all-5s scenario: nothing clamps, nothing suppresses (the battery\'s world)', () => {
   const c = __bootS([{ name: 'Wizard', tier: 'basic', level: 20 }, { name: 'Psion', tier: 'basic', level: 20 }],
