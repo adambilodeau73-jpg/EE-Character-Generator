@@ -602,6 +602,75 @@ await t('EN19. the implement exemption: four bladed designs, TS 0–1 at most �
     || { steelSickle, steelNamed, duralloySickle, plainStaff, duralloyStaff, adamantineDagger, steelLongsword };
 });
 
+// ========== §312 — THE OWNER'S STANDING + THE MATERIAL CHART (PD-19/20/21) ==========
+await t('EN20. PD-19/20: a healthy Ranger never authorizes the suspended Cleric — the owner is judged at commitment', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN20');
+  c.druidOption = true; c.attrs[4] = 19;
+  c.classes.push({ name: 'Ranger', tier: 'basic', level: 8 });
+  c.totalLvl = 17;
+  c.druidAtonement = { cause: 'Chainmail', at: 'today' };
+  save();
+  const stats = computeCasterStats(c);
+  const clr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const rgr = stats.divine.contributors.find(x => x.class === 'Ranger');
+  if (!clr || !rgr) return { note: 'fixture: contributors missing', have: stats.divine.contributors.map(x => x.class) };
+  const poolShared = getCasterPoolsInfo(c).divine.maxPowerLvl > 0;   // the Ranger keeps the pool alive
+  const clrKey = 'Cleric:' + clr.level, rgrKey = 'Ranger:' + rgr.level;
+  c.preparedSlots = { divine: {
+    [clrKey]: [{ name: 'Create Water', dispName: 'Create Water', lvl: 0, baseLvl: 0, qty: 1, cast: 0, cost: 1, free: false, metas: [] },
+               { name: 'Entangle', dispName: 'Entangle', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }],
+    [rgrKey]: [{ name: 'Entangle', dispName: 'Entangle', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }],
+  } };
+  // the suspended Cleric's tier-0 release meets the conduct door; declined keeps
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: clrKey, ctr: clr, budget: 99 });
+  __confirms.length = 0; __confirms.push(false);
+  await castPreparedAt(0, 0);
+  const clericHeld = c.preparedSlots.divine[clrKey][0].cast === 0;
+  // the Cleric's CONVERSION meets the same door; declined keeps the source
+  __confirms.length = 0; __confirms.push(false);
+  await convertPreparedAt(0, 1);
+  const convHeld = c.preparedSlots.divine[clrKey][1].cast === 0;
+  // the healthy Ranger's own instance releases freely
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: rgrKey, ctr: rgr, budget: 99 });
+  __confirms.length = 0;
+  await castPreparedAt(0, 0);
+  const rangerFree = c.preparedSlots.divine[rgrKey][0].cast === 1;
+  // approving ONE Cleric exception consumes exactly one, logged with the owner
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: clrKey, ctr: clr, budget: 99 });
+  __confirms.length = 0;
+  await castPreparedAt(0, 0);
+  const approvedOnce = c.preparedSlots.divine[clrKey][0].cast === 1
+    && (c.gmExceptions || []).some(e => /Create Water/.test(e.target) && (e.missing || []).join(' ').includes("Cleric"));
+  const atonementStands = !!c.druidAtonement;
+  // a spent source can never double-convert (the stale chooser)
+  c.preparedSlots.divine[clrKey][1].cast = 1;
+  __confirms.length = 0;
+  await convertPreparedAt(0, 1);
+  const noDouble = c.preparedSlots.divine[clrKey][1].cast === 1;
+  return (poolShared && clericHeld && convHeld && rangerFree && approvedOnce && atonementStands && noDouble)
+    || { poolShared, clericHeld, convHeld, rangerFree, approvedOnce, atonementStands, noDouble };
+});
+
+await t('EN21. PD-21: Lead is a metal, TS 2+ is engineered by definition, and only the chart speaks', () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN21');
+  c.druidOption = true;
+  const offends = (it) => druidProhibitedEquipped({ items: [Object.assign({ equipped: true, catalogue: 'weapon', gadgets: [] }, it)] });
+  const leadSword = !!offends({ ref: 'Longsword', substance: 'Lead' });           // the escaped TS 1 metal
+  const leadSickle = !offends({ ref: 'Sickle', substance: 'Lead' });              // within the implement window (TS 0–1)
+  const engineered = ['Duraplastic', 'Resilium', 'Crystal Carbon', 'Nanofluidic']
+    .every(s => { const v = druidSubstanceVerdict(s); return v.v === 'prohibited' && /TS \d+ engineered/.test(v.why || ''); });
+  const adamantine = druidSubstanceVerdict('Adamantine').v === 'legal';           // the natural gemstone, distinct from Adamantium
+  const adamantium = druidSubstanceVerdict('Adamantium').v === 'prohibited';
+  const unknownGM = druidSubstanceVerdict('Mysterium').v === 'unknown';           // off-chart: GM territory, never guessed
+  const steelSickleStill = !offends({ ref: 'Sickle', substance: 'Steel' });       // the ruled exemption stands
+  const duralloySickleStill = !!offends({ ref: 'Sickle', substance: 'Duralloy' });
+  return (leadSword && leadSickle && engineered && adamantine && adamantium && unknownGM && steelSickleStill && duralloySickleStill)
+    || { leadSword, leadSickle, engineered, adamantine, adamantium, unknownGM, steelSickleStill, duralloySickleStill };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

@@ -409,7 +409,7 @@ await t('SS23. a prepaid release above a LIVE ceiling meets the GM door; decline
   __confirms.length = 0; __confirms.push(true, true, true);
   await castPreparedAt(0, 0);
   const approved = rec.cast === 1;
-  const logged = Array.isArray(c.gmExceptions) && c.gmExceptions.some(e => (e.missing || []).some(m => /over the arcane ceiling/.test(m)));
+  const logged = Array.isArray(c.gmExceptions) && c.gmExceptions.some(e => (e.missing || []).some(m => /over .*ceiling/.test(m)));   // §312: the log names the OWNER's live ceiling now
   return (zeroHeld && declined && approved && logged) || { zeroHeld, declined, approved, logged, cast: rec.cast };
 });
 
