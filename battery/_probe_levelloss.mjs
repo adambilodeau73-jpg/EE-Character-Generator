@@ -1,0 +1,174 @@
+// _probe_levelloss.mjs — §313: THE LEVEL-LOSS LEDGER (batch 7: Astra's
+// PD-10/11 + her 5a procedure; Adam's rulings 2026-12-18 — the PP mechanic
+// [2×/1×, sequential, floor 0], last-chronological actual loss, R10
+// Restoration-restores). Sources: FF pp.525/533, HH pp.337/371/536/621.
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer';
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+const html = readFileSync(process.env.CG_FILE || resolve(__dir, '../index.html'), 'utf8');
+const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(html); });
+await new Promise(r => server.listen(8827, '127.0.0.1', r));
+
+const results = [];
+const mark = (id, pass, note = '') => { results.push({ id, pass }); console.log(`${pass ? '  ✓' : '  ✗ FAIL'} ${id}${note ? ' — ' + note : ''}`); };
+
+const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+const page = await browser.newPage();
+const consoleErrors = [];
+page.on('console', m => { if (m.type() === 'error' && !/favicon/i.test(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+page.on('pageerror', e => consoleErrors.push('pageerror: ' + String(e).slice(0, 200)));
+await page.evaluateOnNewDocument(() => { window.print = () => {}; });
+await page.goto('http://127.0.0.1:8827/', { waitUntil: 'load', timeout: 120000 });
+await page.waitForFunction('typeof qdBespokeBuild === "function" && typeof negLevelTotal === "function"', { timeout: 60000 });
+
+const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, r === true || (r && r.pass === true), (r && r.note) || (r === true ? '' : JSON.stringify(r).slice(0, 340))); } catch (e) { mark(id, false, String(e).slice(0, 340)); } };
+
+await page.evaluate(() => {
+  window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
+  window.__confirms = [];
+  window.confirmModal = async () => (__confirms.length ? __confirms.shift() : true);
+  window.confirm = () => (__confirms.length ? __confirms.shift() : true);
+  window.__qb = (steps, name) => {
+    const r = qdBespokeBuild({ steps, sixLevels: { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name, occupation: '' });
+    if (!r.ok) throw new Error('build failed: ' + r.reason);
+    chars.length = 0; chars.push(r.char); curId = r.char.id; save();
+    return r.char;
+  };
+  window.openCastOptions = async (o) => ({ extra: 0, hl: 0, oc: 0, chosen: [], base: o.baseCost, total: o.baseCost, augPicks: null });
+  window.__drain = (c, n, src) => {
+    if (!Array.isArray(c.negLevels)) c.negLevels = [];
+    const id = 'nl_p' + Math.random().toString(36).slice(2, 8);
+    c.negLevels.push({ id, source: src || 'Wight slam', kind: 'drain', count: n, dc: 14, at: 'probe' });
+    save();
+    return id;
+  };
+});
+
+// ================= LL1 — the −1 quartet rides the ledger =================
+await t('LL1. FF p.525: −1 per negative level on saves, attacks and skills — and it lifts when the levels go', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'LL1');
+  const sb0 = computeStatBlock(c);
+  __drain(c, 2);
+  const sb2 = computeStatBlock(c);
+  const saves = sb2.fort.total === sb0.fort.total - 2 && sb2.ref.total === sb0.ref.total - 2 && sb2.will.total === sb0.will.total - 2;
+  const sk0 = (computeSkillMiscBonuses(c)['Climb'] || {}).total || 0;
+  const skills = sk0 === -2;                                    // the overlay lands on every real row
+  c.negLevels = [];
+  save();
+  const sbBack = computeStatBlock(c);
+  const lifts = sbBack.fort.total === sb0.fort.total;
+  return (saves && skills && lifts) || { saves, skills, sk0, lifts };
+});
+
+// ================= LL2 — −5 HP per level, a capacity change =================
+await t('LL2. −5 HP per negative level — capacity moves both bars and returns whole', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'LL2');
+  const m0 = c.maxHP, h0 = c.currentHP;
+  __drain(c, 2);
+  const down = c.maxHP === m0 - 10 && c.currentHP === h0 - 10;
+  c.negLevels = [];
+  save();
+  const back = c.maxHP === m0 && c.currentHP === h0;
+  return (down && back) || { down, back, m0, m: c.maxHP };
+});
+
+// ================= LL3 — Adam's PP mechanic, his worked example =================
+await t('LL3. the PP mechanic: Wizard 12 — one drain keeps the 6th and pays 22; the second crosses and pays 11 more', () => {
+  const c = __qb([{ name: 'Wizard', levels: 12 }], 'LL3');
+  c.attrs[3] = 20; save();
+  const pp0 = computeCasterStats(c).arcane.ppMax;
+  const tier0 = getCasterPoolsInfo(c).arcane.maxPowerLvl;
+  __drain(c, 1);
+  const st1 = computeCasterStats(c);
+  const oneTier = getCasterPoolsInfo(c).arcane.maxPowerLvl === 6;   // effective 11th still casts 6th
+  const onePP = st1.arcane.ppMax === pp0 - 22;                      // two castings of the 6th (2 × 11)
+  c.negLevels[0].count = 2; save();
+  const st2 = computeCasterStats(c);
+  const twoTier = getCasterPoolsInfo(c).arcane.maxPowerLvl === 5;   // effective 10th loses the 6th
+  const twoPP = st2.arcane.ppMax === pp0 - 33;                      // + one casting of the former 6th (11)
+  c.negLevels = []; save();
+  const restored = computeCasterStats(c).arcane.ppMax === pp0 && getCasterPoolsInfo(c).arcane.maxPowerLvl === tier0;
+  return (tier0 === 6 && oneTier && onePP && twoTier && twoPP && restored)
+    || { tier0, oneTier, onePP, twoTier, twoPP, restored, pp0, pp1: st1.arcane.ppMax, pp2: st2.arcane.ppMax };
+});
+
+// ================= LL4 — Enervation expires, no save ever =================
+await t('LL4. Enervation: a timed entry simply lapses — no save, no permanence (HH p.536)', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'LL4');
+  c.negLevels = [{ id: 'nl_e1', source: 'Enervation CL 9', kind: 'enervation', count: 2, expiresAt: Date.now() + 3600000, at: 'probe' }];
+  save();
+  const active = negLevelTotal(c) === 2;
+  c.negLevels[0].expiresAt = Date.now() - 1000;
+  const lapsed = negLevelTotal(c) === 0;                         // the read-side filter is the truth
+  return (active && lapsed) || { active, lapsed };
+});
+
+// ================= LL5 — the failed save becomes the FF p.533 unwind =================
+await t('LL5. a FAILED 24 h save = one actual level lost — the last attained, with the full printed unwind', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 8 }], 'LL5');
+  const m0 = c.maxHP, rolls0 = c.hpRolls.length, attrs0 = c.attrs.slice(), spent0 = skillPointsSpentOf(c);
+  const id = __drain(c, 1, 'Spectre touch');
+  __confirms.length = 0;                                         // default-true: the unwind confirms its target
+  await llAdjudicate(id, false);
+  const lvl = c.classes.find(e => e.name === 'Fighter').level === 7 && c.totalLvl === 7;
+  const roll = c.hpRolls.length === rolls0 - 1;
+  const xp = c.xp === 24500 && c.xpNext === xpThreshold(8);      // the midpoint of the 7th band ((21000+28000)/2 — FF p.533; Astra's 12500 was the 6→5 case)
+  const hi = attrs0.indexOf(Math.max(...attrs0));
+  const bump = c.attrs[hi] === attrs0[hi] - 1;                   // level 8 was a 4th-boundary: the highest score pays (FF's fallback)
+  const ledgerClear = negLevelTotal(c) === 0;                    // the negative level converted, not stacked
+  const snap = Array.isArray(c.lostLevels) && c.lostLevels.length === 1 && c.lostLevels[0].className === 'Fighter';
+  const budget = skillPointsSpentOf(c) <= computeSkillPointBudget(c);   // the FF rank fallback balanced the books
+  return (lvl && roll && xp && bump && ledgerClear && snap && budget)
+    || { lvl, roll, xp, bump, ledgerClear, snap, budget, xpNow: c.xp };
+});
+
+// ================= LL6 — R10: Restoration returns the OLD level as it was =================
+await t('LL6. Restoration (R10): the snapshot returns — Hit Die, attribute, ranks, XP floor — nothing reselected', async () => {
+  const c = chars.find(x => x.id === curId);                     // continue LL5's character
+  const before = { maxHP: c.maxHP, rolls: c.hpRolls.length, attr: c.attrs.slice(), spent: skillPointsSpentOf(c) };
+  const snap = c.lostLevels[0];
+  __confirms.length = 0;                                         // within the window, confirmed
+  await llRestoration();
+  const lvl = c.classes.find(e => e.name === 'Fighter').level === 8 && c.totalLvl === 8;
+  const roll = c.hpRolls.length === before.rolls + 1;
+  const hp = c.maxHP === before.maxHP + (snap.hpDelta || 0);
+  const attr = snap.attrIdx == null || c.attrs[snap.attrIdx] === before.attr[snap.attrIdx] + 1;
+  const xp = c.xp === xpThreshold(8);                            // max(current, the restored level's minimum)
+  const snapGone = c.lostLevels.length === 0;
+  return (lvl && roll && hp && attr && xp && snapGone) || { lvl, roll, hp, attr, xp, snapGone, xpNow: c.xp };
+});
+
+// ================= LL7 — the cybernetic access lock (HH p.337, PD-11) =================
+await t('LL7. cybernetic overload: the chosen power locks at BOTH cast doors and lifts with the implants', async () => {
+  const c = __qb([{ name: 'Psion', levels: 10 }], 'LL7');
+  c.attrs[3] = 20;
+  c.powers = [{ name: 'Affinity Field', pool: 'psionic' }, { name: 'Energy Push (aka Energy Charge)', pool: 'psionic' }];
+  c.attrs[2] = 10;                                               // CON 10: max 1 attachment
+  c.cybernetics = [{ n: 'Skill Implant', param: 'Hide' }, { n: 'Skill Implant', param: 'Climb' }];
+  save();
+  const overloaded = cyberExcess(c) >= 1;
+  await llCyberLockPick();                                       // the stub picks the first power — the PLAYER'S seat in a real session
+  const locked = c.cyberPowerLock && c.cyberPowerLock.name === 'Affinity Field';
+  const pp0 = getPoolPPState(c, 'psionic').current;
+  await castPowerAt(0);                                          // the locked power refuses
+  const refused = getPoolPPState(c, 'psionic').current === pp0;
+  await castPowerAt(1);                                          // the OTHER power is untouched
+  const othersFree = getPoolPPState(c, 'psionic').current < pp0;
+  c.cybernetics = [{ n: 'Skill Implant', param: 'Hide' }];       // the excess implant comes out
+  save();
+  renderLevelLoss(c);                                            // the panel notices and lifts the lock
+  const lifts = !c.cyberPowerLock;
+  return (overloaded && locked && refused && othersFree && lifts)
+    || { overloaded, locked, refused, othersFree, lifts, lock: c.cyberPowerLock };
+});
+
+await browser.close();
+server.close();
+const passed = results.filter(r => r.pass).length;
+console.log(`${passed}/${results.length} checks passed · ${consoleErrors.length} console errors`);
+if (consoleErrors.length) console.log(consoleErrors.slice(0, 6).join('\n'));
+process.exit(passed === results.length && !consoleErrors.length ? 0 : 1);
