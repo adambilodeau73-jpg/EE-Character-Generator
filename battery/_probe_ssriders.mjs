@@ -29,7 +29,12 @@ await page.waitForFunction('typeof qdBespokeBuild === "function" && typeof meets
 const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, r === true || (r && r.pass === true), (r && r.note) || (r === true ? '' : JSON.stringify(r).slice(0, 340))); } catch (e) { mark(id, false, String(e).slice(0, 340)); } };
 
 await page.evaluate(() => {
-  window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
+  window.__choices = [];
+  window.openChoiceModal = (title, opts, cb) => {
+    if (__choices.length && opts && opts.length) { const w = __choices.shift(); return cb(opts.find(o => o.includes(w)) || opts[0]); }
+    cb(opts && opts.length ? opts[0] : null);
+  };
+  window.__editSaveUnchanged = async () => { editCurrentChar(); await saveCharacter(); return chars.find(x => x.id === curId); };
   window.__confirms = [];
   window.confirmModal = async () => (__confirms.length ? __confirms.shift() : true);
   window.confirm = () => (__confirms.length ? __confirms.shift() : true);
@@ -102,7 +107,7 @@ await t('SR4. SS-4: Mutation 0 refuses, 1 = Minor (1–3 MP) only, the scale-5 s
   const m5 = { sixLevels: { mutation: 5 }, totalLvl: 1, mutations: [{ name: 'Big', kind: 'advantage', mp: 18 }] };
   const zeroBlocked = probs(m0, adv2).some(p => /Mutation Scale 1\+/.test(p));
   const minorOnly = probs(m1, adv5).some(p => /MINOR/.test(p)) && !probs(m1, adv2).some(p => /MINOR/.test(p));
-  const startCap = probs(m5, adv5).some(p => /STARTING limit is 20 MP/.test(p));
+  const startCap = probs(m5, adv5).some(p => /STARTING package is 20 MP/.test(p));   // §315: the scaled-table wording
   const vetFree = !probs({ sixLevels: { mutation: 5 }, totalLvl: 8, mutations: [{ name: 'Big', kind: 'advantage', mp: 18 }] }, adv5).some(p => /STARTING/.test(p));
   const drawExempt = !probs(m0, draw).some(p => /Mutation Scale/.test(p));
   return (zeroBlocked && minorOnly && startCap && vetFree && drawExempt)
@@ -114,10 +119,11 @@ await t('SR5. SS-5: Fated Agency (H5) has NO HAP; H8–9 refuses a hero-less PC 
   const capsAt = (h) => getHeroicCapabilities({ classes: [{ tier: 'hero', name: 'Strong Hero', level: 4 }], sixLevels: { heroic: h } });
   const h4 = capsAt(4), h5 = capsAt(5), h6 = capsAt(6), h9 = capsAt(9);
   const table = h4.hasHAP && !h5.hasHAP && h5.hasFP && h6.hasHAP && h6.hasFP && h9.hasHAP && h9.hasFP;
-  // the PC rule: refused with the OFFER, never a silent substitution
+  // §315 superseded the premature refusal: the builder BUILDS and the
+  // post-build three-choice gate (SR8) owns the PC rule
   const six8 = { arcane: 5, divine: 5, heroic: 8, mutation: 0, psionic: 5, tech: 5 };
   const pc = qdBespokeBuild({ steps: [{ name: 'Fighter', levels: 4 }], sixLevels: six8, presetName: 'Custom', race: 'Human', hybrid: null, name: 'SR5pc', occupation: '' });
-  const refused = pc.ok === false && /MANDATORY for PCs/.test(pc.reason) && /mark the build as an NPC/.test(pc.reason);
+  const refused = pc.ok === true;   // the gate moved post-build (SS-27, Adam's confirmed design)
   const npc = qdBespokeBuild({ steps: [{ name: 'Fighter', levels: 4 }], sixLevels: six8, presetName: 'Custom', race: 'Human', hybrid: null, name: 'SR5npc', occupation: '', isNPC: true });
   const npcBuilds = npc.ok === true && npc.char.isNPC === true;   // the persisted designation
   const hero = qdBespokeBuild({ steps: [{ name: 'Strong Hero', levels: 4 }], sixLevels: six8, presetName: 'Custom', race: 'Human', hybrid: null, name: 'SR5h', occupation: '' });
@@ -173,6 +179,78 @@ await t('SR7. SS-10: the Astronaut Trainee\'s Tech 5 prerequisite finally gates 
   const approved = (c2.occupations || []).includes('Astronaut Trainee')
     && (c2.gmExceptions || []).some(e => /Occupation prerequisite: Astronaut Trainee/.test(e.target));
   return (dataOk && declined && approved) || { dataOk, declined, approved, occs: c2 && c2.occupations };
+});
+
+// ========== §315 — the SS-27–32 residuals (Astra 12-28; Adam's confirmations ratified) ==========
+await t('SR8. SS-27: the three-choice Hero gate reads the FINISHED build — return / NPC / PC-with-exception', async () => {
+  const six8 = { arcane: 5, divine: 5, heroic: 8, mutation: 0, psionic: 5, tech: 5 };
+  // the builder no longer refuses prematurely — the gate moved post-build
+  const r = qdBespokeBuild({ steps: [{ name: 'Fighter', levels: 4 }], sixLevels: six8, presetName: 'Custom', race: 'Human', hybrid: null, name: 'SR8', occupation: '' });
+  const buildsNow = r.ok === true;
+  const mk = () => ({ name: 'SR8x', classes: [{ tier: 'basic', name: 'Fighter', level: 4 }], gmExceptions: [] });
+  let c1 = mk(); __choices.length = 0; __choices.push('Return');
+  const ret = (await qdHeroGateResolve(c1, { sixLevels: six8 })) === 'abort';
+  let c2 = mk(); __choices.length = 0; __choices.push('NPC');
+  const npc = (await qdHeroGateResolve(c2, { sixLevels: six8 })) === 'proceed' && c2.isNPC === true && !(c2.gmExceptions || []).length;
+  let c3 = mk(); __choices.length = 0; __choices.push('Proceed as a PC');
+  const pc = (await qdHeroGateResolve(c3, { sixLevels: six8 })) === 'proceed' && !c3.isNPC && (c3.gmExceptions || []).some(e => /Heroic 8 PC/.test(e.target));
+  const hero = (await qdHeroGateResolve({ name: 'h', classes: [{ tier: 'hero', name: 'Strong Hero', level: 1 }] }, { sixLevels: six8 })) === 'proceed';
+  const h7 = (await qdHeroGateResolve(mk(), { sixLevels: { ...six8, heroic: 7 } })) === 'proceed';
+  return (buildsNow && ret && npc && pc && hero && h7) || { buildsNow, ret, npc, pc, hero, h7 };
+});
+
+await t('SR9. SS-28: the designation survives edits; a legacy record materializes PC (Adam\'s default)', async () => {
+  const r = __qb([{ name: 'Fighter', levels: 4 }], 'SR9', { arcane: 5, divine: 5, heroic: 9, mutation: 0, psionic: 5, tech: 5 }, { isNPC: true });
+  if (!r.ok) return { note: 'build refused: ' + r.reason };
+  const c1 = await __editSaveUnchanged();
+  const npcKept = c1.isNPC === true;
+  delete c1.isNPC;                                             // the legacy shape
+  save();
+  const c2 = await __editSaveUnchanged();
+  const legacyPC = c2.isNPC === false;                         // materialized, per the rule
+  return (npcKept && legacyPC) || { npcKept, legacyPC };
+});
+
+await t('SR10. SS-29/30: ONE occupation evaluator, CHAR-scoped approval — nothing leaks between characters', async () => {
+  const six3 = { tech: 3 };
+  __confirms.length = 0; __confirms.push(false);
+  const declined = (await occupationGateResolve('Astronaut Trainee', six3, [])).ok === false;
+  __confirms.length = 0;
+  const a = await occupationGateResolve('Astronaut Trainee', six3, []);
+  const approved = a.ok === true && a.exception && /Astronaut/.test(a.exception.target);
+  // the character's own recorded exception IS the approval — no re-prompt
+  __confirms.length = 0; __confirms.push(false);               // a prompt here would consume this and fail
+  const samChar = (await occupationGateResolve('Astronaut Trainee', six3, [a.exception])).ok === true;
+  // a DIFFERENT character (empty exceptions) prompts afresh — the leak is dead
+  __confirms.length = 0; __confirms.push(false);
+  const otherChar = (await occupationGateResolve('Astronaut Trainee', six3, [])).ok === false;
+  const ts5 = (await occupationGateResolve('Astronaut Trainee', { tech: 5 }, [])).ok === true;
+  const tsChanged = (await occupationGateResolve('Astronaut Trainee', { tech: 4 }, [a.exception])).ok;   // Tech moved: the old approval doesn't match
+  __confirms.length = 0;
+  return (declined && approved && samChar && otherChar && ts5 && tsChanged === true) || { declined, approved, samChar, otherChar, ts5, tsChanged };
+});
+
+await t('SR11. SS-31: the starting package SCALES — 20/30/40/60/100 at MS 5–9 (the flat 20 was Claude\'s error)', () => {
+  const probs = (ms, spent, cost) => mutationPrereqProblems(
+    { sixLevels: { mutation: ms }, totalLvl: 1, mutations: [{ name: 'X', kind: 'advantage', mp: spent }] },
+    { name: 'Buy', kind: 'advantage', mp: cost }, null).filter(s => /STARTING package/.test(s));
+  const at5 = probs(5, 18, 5).length === 1;                    // 23 > 20
+  const at6 = probs(6, 18, 5).length === 0;                    // 23 ≤ 30 — her exact fixture
+  const over6 = probs(6, 28, 5).length === 1;                  // 33 > 30
+  const at9 = probs(9, 90, 5).length === 0 && probs(9, 97, 5).length === 1;   // 95 ≤ 100 < 102
+  return (at5 && at6 && over6 && at9) || { at5, at6, over6, at9 };
+});
+
+await t('SR12. SS-32: no independent +2 attribute ceiling — the "+2" was the racial level modifier (Adam confirmed)', () => {
+  // Astra's matrix: an attribute purchase with Extraordinary STR already baked
+  // raises NO attribute warning; only genuine MP limits speak
+  const c = { sixLevels: { mutation: 5 }, totalLvl: 1, mutations: [{ name: 'Extraordinary [Attribute]', kind: 'attribute', mp: 2, attrApplied: 4 }] };
+  const probs = mutationPrereqProblems(c, { name: 'Extraordinary [Attribute]', kind: 'attribute', mp: 2 }, 'DEX');
+  const noAttrCap = !probs.some(s => /\+2/.test(s) && /attribute/i.test(s));
+  const scaleStillSpeaks = mutationPrereqProblems(
+    { sixLevels: { mutation: 5 }, totalLvl: 1, mutations: [{ name: 'Big', kind: 'advantage', mp: 19 }] },
+    { name: 'Buy', kind: 'attribute', mp: 2 }, 'STR').some(s => /STARTING package/.test(s));
+  return (noAttrCap && scaleStillSpeaks) || { noAttrCap, scaleStillSpeaks, probs };
 });
 
 await browser.close();
