@@ -15,6 +15,9 @@ const errors = [];
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push(String(e)));
 await page.goto(GMF_URL, { waitUntil: 'load', timeout: 60000 });
+// v0.9.12 (CC-1): a null-HP seat's first adjustment now ASKS for a baseline —
+// the probe's hp-less PC answers 0 (the old implicit assumption, made honest).
+await page.evaluate(() => { window.prompt = () => '0'; window.confirm = () => true; });
 
 const r = await page.evaluate(() => {
   const out = {};
