@@ -130,6 +130,41 @@ await t('CX5. COM-14 (Adam\'s DEX-check ruling): the export stamps init.total �
   return (withFeat && dexOnly && zero) || { withFeat, dexOnly, zero, a: a.initTotal, b: b.initTotal };
 });
 
+// ================= CIP-9 — healing demands corroboration =================
+await t('CX6. CIP-9: a same-name impostor definition contradicting the stored ECL never heals — the record stays unresolved', async () => {
+  let c = __seed();
+  c = await __editSaveUnchanged();                                   // the recompute stamps the stored ECL
+  const race = c.race;
+  const eclStamped = typeof c.ecl === 'number' && c.ecl === c.totalLvl + 2;   // RLM +2 in the fixture
+  const trueDef = RACES[race];
+  // the bitten record meets the IMPOSTOR (same name, RLM +1)
+  delete c._monstrous; save();
+  const impostor = JSON.parse(JSON.stringify(trueDef)); impostor.ecl = 1;
+  RACES[race] = impostor; monstrousStore.races[race] = impostor;
+  const refused = monstrousHeal(c) === 'missing' && !c._monstrous;   // her 7-into-5 is dead
+  const named = monstrousExportCheck([c]).length === 1;              // and the export says so
+  // the TRUE definition corroborates and heals
+  RACES[race] = trueDef; monstrousStore.races[race] = trueDef;
+  const healed = monstrousHeal(c) === 'healed' && c._monstrous && c._monstrous.raceDef.ecl === 2;
+  return (eclStamped && refused && named && healed) || { eclStamped, refused, named, healed, ecl: c.ecl, tl: c.totalLvl };
+});
+
+// ================= CIP-12 — filenames keep the name's letters =================
+await t('CX7. CIP-12: Zoë, Zo and 雪 export to distinct, non-empty filenames — the display names untouched', async () => {
+  window.HTMLAnchorElement.prototype.click = function () { window.__dl = this.download; };
+  const dl = (name) => {
+    const c = __qb([{ name: 'Fighter', levels: 1 }], name);
+    exportCurrentHero();
+    return window.__dl;
+  };
+  const a = dl('Zoë'), b2 = dl('Zo'), c3 = dl('雪'), d = dl('CON');
+  const distinct = new Set([a, b2, c3, d]).size === 4;
+  const unicodeKept = a.includes('Zoë') && c3.includes('雪');        // her Zo.json collision and bare .json are dead
+  const nonEmpty = [a, b2, c3, d].every(x => /.+_[a-zA-Z0-9]+\.json$/.test(x));
+  const nameKept = chars.find(x => x.id === curId).name === 'CON';   // the display name itself never changes
+  return (distinct && unicodeKept && nonEmpty && nameKept) || { a, b2, c3, d, distinct, unicodeKept, nonEmpty };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

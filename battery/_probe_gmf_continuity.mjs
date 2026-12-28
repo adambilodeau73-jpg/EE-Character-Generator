@@ -384,6 +384,97 @@ const r8 = await page.evaluate(async (H) => {
 ck('CT8. COM-10: higher modifier wins the tie regardless of seat order; the die persists across re-sorts',
   r8.modWins && r8.orderFree && r8.persisted, JSON.stringify(r8));
 
+// ---- CT14 (CIP-2, Critical): a DECLINED import binds nothing ----
+const r14 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, reset } = eval(H); const out = {};
+  reset(); show('forge');
+  ROSTER.push({ name: 'Morgan', ecl: 5, cgid: null, pid: 'p-legacy1' }); saveForge(); renderF();
+  // the unrelated level-2 Morgan, declined
+  window.__confirms = [false];
+  forgeImport(mkFile([hero('Morgan', { id: 'cg-stranger', level: 2, currentHP: 10, maxHP: 10 })])); await tick();
+  const legacy = ROSTER.find(p => p.name === 'Morgan');
+  out.noBind = legacy.cgid == null && legacy.ecl === 5;            // her transferred identity is dead
+  // a later renamed, higher-level submission under that id must APPEND
+  forgeImport(mkFile([hero('Stranger Prime', { id: 'cg-stranger', level: 7 })])); await tick();
+  out.independent = legacy.name === 'Morgan' && legacy.ecl === 5
+    && ROSTER.some(p => p.cgid === 'cg-stranger' && p.name === 'Stranger Prime');
+  // the ACCEPTED link still adopts (one row, id committed)
+  reset(); show('forge');
+  ROSTER.push({ name: 'Wren', ecl: 5, cgid: null, pid: 'p-legacy2' }); saveForge(); renderF();
+  window.__confirms = [];
+  forgeImport(mkFile([hero('Wren', { id: 'cg-wren', level: 5 })])); await tick();
+  out.adopts = ROSTER.filter(p => p.name === 'Wren').length === 1 && ROSTER.find(p => p.name === 'Wren').cgid === 'cg-wren';
+  return out;
+}, HELPERS);
+ck('CT14. CIP-2: a declined import transfers NO identity — the stranger appends; an accepted link still adopts',
+  r14.noBind && r14.independent && r14.adopts, JSON.stringify(r14));
+
+// ---- CT15 (CIP-6): an identity link is a real update — the departed hero returns to ONE seat ----
+const r15 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, reset, amt } = eval(H); const out = {};
+  reset(); show('forge');
+  ROSTER.push({ name: 'Morgan', ecl: 5, cgid: null, pid: 'p-legacy3', hp: 25, maxhp: 25, con: 13, initmod: 2 }); saveForge(); renderF();
+  show('ops'); opsParty(); renderOps();
+  const seat = OPS.combat.find(x => x.name === 'Morgan');
+  amt(OPS.combat.indexOf(seat), 11); opsHP(OPS.combat.indexOf(seat), -1);   // battle damage: 14
+  out.wounded = seat.hp === 14;
+  // the identified copy with IDENTICAL sheet fields — previously "unchanged"
+  show('forge');
+  forgeImport(mkFile([hero('Morgan', { id: 'cg-morgan', level: 5 })])); await tick();
+  const note = document.querySelector('.importnote')?.textContent || '';
+  out.linked = /1 updated/.test(note) && ROSTER.find(p => p.name === 'Morgan').cgid === 'cg-morgan'
+    && seat.cgid === 'cg-morgan';                                   // the seat carries the link now
+  forgeDropPC(ROSTER.findIndex(p => p.name === 'Morgan'));          // depart
+  forgeImport(mkFile([hero('Morgan', { id: 'cg-morgan', level: 5 })])); await tick();   // return
+  show('ops'); opsParty();
+  const seats = OPS.combat.filter(x => x.src === 'pc' && x.name === 'Morgan');
+  out.oneSeat = seats.length === 1 && seats[0] === seat && seats[0].hp === 14;   // her 14-and-24 twins are dead
+  out.oneParticipant = opsParticipants().filter(x => x.name === 'Morgan').length === 1;
+  return out;
+}, HELPERS);
+ck('CT15. CIP-6: the accepted unchanged match reconciles the SEAT — the returning hero has one seat at 14 HP',
+  r15.wounded && r15.linked && r15.oneSeat && r15.oneParticipant, JSON.stringify(r15));
+
+// ---- CT16 (IRO-4, Critical): the encounter library never rebuilds from a failed read ----
+const r16 = await page.evaluate(async (H) => {
+  const { reset } = eval(H); const out = {};
+  reset(); show('forge');
+  localStorage.removeItem('gmf_encounters');
+  TRAY = [{ fam: 'wolf', vi: 0, n: 2 }];
+  document.getElementById('f-encname').value = 'First'; forgeSave();
+  TRAY = [{ fam: 'wolf', vi: 0, n: 1 }];
+  document.getElementById('f-encname').value = 'Second'; forgeSave();
+  out.two = JSON.parse(localStorage.getItem('gmf_encounters')).length === 2;
+  // her erasure: a read failure during the third save
+  const _get = localStorage.getItem.bind(localStorage);
+  localStorage.getItem = (k) => { if (k === 'gmf_encounters') throw new Error('read fail'); return _get(k); };
+  document.getElementById('f-encname').value = 'Third'; forgeSave();
+  localStorage.getItem = _get;
+  const lib = JSON.parse(localStorage.getItem('gmf_encounters'));
+  out.refused = lib.length === 2 && document.getElementById('f-encname').value === 'Third';   // kept, draft intact
+  forgeSave();                                                      // the retry lands exactly one
+  out.retried = JSON.parse(localStorage.getItem('gmf_encounters')).length === 3
+    && document.getElementById('f-encname').value === '';
+  // a malformed library is never treated as empty — save and delete both refuse
+  localStorage.setItem('gmf_encounters', '{bad');
+  document.getElementById('f-encname').value = 'Lost'; forgeSave();
+  out.saveSafe = localStorage.getItem('gmf_encounters') === '{bad';
+  forgeDel(0);
+  out.delSafe = localStorage.getItem('gmf_encounters') === '{bad';
+  // stable-id deletion removes the RIGHT row
+  localStorage.removeItem('gmf_encounters');
+  TRAY = [{ fam: 'wolf', vi: 0, n: 1 }];
+  document.getElementById('f-encname').value = 'A'; forgeSave();
+  document.getElementById('f-encname').value = 'B'; forgeSave();
+  const lib2 = JSON.parse(localStorage.getItem('gmf_encounters'));
+  forgeDel(99, lib2[0].id);                                         // a wrong index, the right id
+  const after = JSON.parse(localStorage.getItem('gmf_encounters'));
+  out.byId = after.length === 1 && after[0].name === 'B';
+  return out;
+}, HELPERS);
+ck('CT16. IRO-4: an unreadable library refuses the write (draft kept); malformed stays untouched; deletion goes by id',
+  r16.two && r16.refused && r16.retried && r16.saveSafe && r16.delSafe && r16.byId, JSON.stringify(r16));
+
 await browser.close();
 const realErrors = errors.filter(e => !/favicon|net::ERR/i.test(e));
 console.log(`== GMF CONTINUITY: ${pass}/${pass + fail} == · ${realErrors.length} page errors`);
