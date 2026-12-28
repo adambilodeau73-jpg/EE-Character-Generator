@@ -112,12 +112,168 @@ const r3 = await page.evaluate(async (H) => {
   out.reopened = opsStateOf(f) === 'dying';
   renderOps(); amt(fi, 1); opsHP(fi, 1);                       // heal 1 while negative: stable
   out.healStabilizes = f.hp === -1 && opsStateOf(f) === 'stable';
-  renderOps(); amt(fi, 1); opsHP(fi, 1);                       // to 0: conscious disabled
-  out.toZeroDisabled = f.hp === 0 && opsStateOf(f) === 'stable';
+  renderOps(); amt(fi, 1); opsHP(fi, 1);                       // to 0: conscious disabled (COM-12: stable is a below-zero concept)
+  out.toZeroDisabled = f.hp === 0 && opsStateOf(f) === 'disabled';
   return out;
 }, HELPERS);
 ck('CT3. CC-2: the printed thresholds (0/−mod/−score), ONE death event, stabilize + any-healing-stabilizes',
   r3.disabled && r3.dying && r3.noRepeat && r3.dead && r3.deathOnce && r3.dying2 && r3.stabilized && r3.reopened && r3.healStabilizes && r3.toZeroDisabled, JSON.stringify(r3));
+
+// ---- CT9 (CC-12, Critical): the retry lands the LATEST snapshot; malformed never means empty ----
+const r9 = await page.evaluate(async (H) => {
+  const { reset } = eval(H); const out = {};
+  reset(); show('ops');
+  OPS.events.push({ seq: ++OPS.seq, t: '', kind: 'note', note: 'first act' }); opsSave();
+  const sid = OPS.id;
+  // the write lands, the VERIFY read fails once (her transient fault)
+  const _get = localStorage.getItem.bind(localStorage);
+  let reads = 0;
+  localStorage.getItem = (k) => { if (k === 'gmf_sessions') { reads++; if (reads === 2) throw new Error('read fail'); } return _get(k); };
+  window.__confirms = [false];
+  opsNew();
+  localStorage.getItem = _get;
+  out.kept = OPS.id === sid;
+  OPS.events.push({ seq: ++OPS.seq, t: '', kind: 'note', note: 'the later note' }); opsSave();   // play continues
+  opsNew();                                                      // the retry
+  const arc = JSON.parse(localStorage.getItem('gmf_sessions') || '[]');
+  const recs = arc.filter(s => s.id === sid);
+  out.oneComplete = recs.length === 1 && recs[0].events.length === 2
+    && recs[0].events.some(e => e.note === 'the later note');    // her vanished note
+  // a malformed archive is never treated as empty
+  localStorage.setItem('gmf_sessions', '{corrupted');
+  OPS.events.push({ seq: ++OPS.seq, t: '', kind: 'note', note: 'x' }); opsSave();
+  const sid2 = OPS.id;
+  window.__confirms = [false];
+  opsNew();
+  out.untouched = OPS.id === sid2 && localStorage.getItem('gmf_sessions') === '{corrupted';
+  localStorage.removeItem('gmf_sessions');
+  return out;
+}, HELPERS);
+ck('CT9. CC-12: a verify failure keeps the session; the retry lands the COMPLETE record once; a malformed archive stays untouched',
+  r9.kept && r9.oneComplete && r9.untouched, JSON.stringify(r9));
+
+// ---- CT10 (CC-13 + COM-14): one reconciliation — changed stats and returning seats both refresh ----
+const r10 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, reset } = eval(H); const out = {};
+  reset(); show('forge');
+  forgeImport(mkFile([hero('Wren', { attrs: [10, 12, 16, 10, 10, 10] })])); await tick();
+  show('ops'); opsParty(); renderOps();
+  const seat = OPS.combat.find(x => x.name === 'Wren');
+  out.first = seat.con === 16 && seat.initmod === 1;
+  // her repro: DEX 12→18, CON 16→18, everything else constant → was "unchanged"
+  show('forge'); forgeImport(mkFile([hero('Wren', { attrs: [10, 18, 18, 10, 10, 10] })])); await tick();
+  const note = document.querySelector('.importnote')?.textContent || '';
+  out.updated = /1 updated/.test(note) && ROSTER.find(p => p.name === 'Wren').con === 18
+    && seat.con === 18 && seat.initmod === 4;
+  // the returning seat refreshes identity and capacity, keeps the table's state
+  show('ops'); renderOps();
+  const i = OPS.combat.indexOf(seat);
+  document.getElementById('o-amt-' + i).value = '1'; opsHP(i, -1);   // battle damage: 24
+  seat.cond.push('Shaken'); opsSave();
+  show('forge'); forgeDropPC(ROSTER.findIndex(p => p.name === 'Wren'));
+  forgeImport(mkFile([hero('Wren', { name: 'Wren the Red', currentHP: 35, maxHP: 35 })])); await tick();
+  show('ops'); opsParty();
+  const back = OPS.combat.filter(x => x.src === 'pc');
+  out.returning = back.length === 1 && back[0] === seat
+    && seat.name === 'Wren the Red' && seat.maxhp === 35 && seat.hp === 24
+    && seat.cond.includes('Shaken');                                 // her stale name + 25 max are dead
+  // the authoritative initiative total wins over DEX — an explicit 0 included
+  show('forge');
+  forgeImport(mkFile([hero('Quick', { attrs: [10, 14, 13, 10, 10, 10], initTotal: 6 })])); await tick();
+  forgeImport(mkFile([hero('Slow', { attrs: [10, 18, 13, 10, 10, 10], initTotal: 0 })])); await tick();
+  out.authoritative = ROSTER.find(p => p.name === 'Quick').initmod === 6
+    && ROSTER.find(p => p.name === 'Slow').initmod === 0;
+  return out;
+}, HELPERS);
+ck('CT10. CC-13/COM-14: changed stats never report unchanged; the returning seat refreshes; init.total governs (0 included)',
+  r10.first && r10.updated && r10.returning && r10.authoritative, JSON.stringify(r10));
+
+// ---- CT11 (COM-11): the clamp only ever ADDS — authorized excess survives a declined override ----
+const r11 = await page.evaluate(async (H) => {
+  const { evs, reset, amt } = eval(H); const out = {};
+  reset(); show('ops'); renderOps();
+  document.getElementById('o-adhoc').value = 'Seat'; document.getElementById('o-adhp').value = '25'; opsAdhoc(); renderOps();
+  const c = OPS.combat[0];
+  window.__confirms = [true]; amt(0, 5); opsHP(0, 1);              // the authorized override: 30/25
+  out.overridden = c.hp === 30;
+  window.__confirms = [false]; amt(0, 1); opsHP(0, 1);             // her repro: decline → fell to 25, "0 healed"
+  const ev = evs('heal').pop();
+  out.excessKept = c.hp === 30 && ev.data.clamped === true && ev.data.amount === 0;
+  c.hp = 24; renderOps();
+  window.__confirms = [false]; amt(0, 3); opsHP(0, 1);             // 24/25 + 3 declined → +1
+  out.partial = c.hp === 25 && evs('heal').pop().data.amount === 1;
+  window.__confirms = [true]; amt(0, 6); opsHP(0, 1);              // approved → 31
+  out.approved = c.hp === 31 && evs('heal').pop().data.override === true;
+  return out;
+}, HELPERS);
+ck('CT11. COM-11: a declined override applies max(0, room) — never healing downward; the labeled path stands',
+  r11.overridden && r11.excessKept && r11.partial && r11.approved, JSON.stringify(r11));
+
+// ---- CT12 (COM-12 + Adam's CON rulings): depletion, nonability, the death latch, explicit revival ----
+const r12 = await page.evaluate(async (H) => {
+  const { evs, reset, amt } = eval(H); const out = {};
+  reset(); show('ops'); renderOps();
+  document.getElementById('o-adhoc').value = 'Hero'; document.getElementById('o-adhp').value = '20'; opsAdhoc();
+  const c = OPS.combat[0]; c.con = 16; renderOps();
+  // her ladder at CON 16: 0 disabled · −1/−2 the grace band · −3 dying · −16 dead
+  amt(0, 20); opsHP(0, -1); out.atZero = opsStateOf(c) === 'disabled';
+  amt(0, 1); opsHP(0, -1); out.grace = opsStateOf(c) === 'disabled';
+  amt(0, 2); opsHP(0, -1); out.dying = opsStateOf(c) === 'dying';
+  renderOps(); amt(0, 2); opsHP(0, 1);                             // heal −3 → −1: the below-zero disabled GRACE band (the print)
+  out.stableNeg = c.hp === -1 && opsStateOf(c) === 'disabled';
+  renderOps(); amt(0, 1); opsHP(0, 1);                             // heal to exactly 0: conscious DISABLED, not stable
+  out.zeroConscious = c.hp === 0 && opsStateOf(c) === 'disabled';
+  amt(0, 16); opsHP(0, -1);                                        // 0 → −16 = −CON: dead, latched
+  out.dead = opsStateOf(c) === 'dead' && evs('death').length === 1;
+  renderOps(); amt(0, 1); opsHP(0, 1);                             // her revival-by-1-HP: −15 must STAY dead
+  out.latched = c.hp === -15 && opsStateOf(c) === 'dead';
+  renderOps(); amt(0, 1); opsHP(0, -1);                            // and the next hit is no second death
+  out.noSecond = evs('death').length === 1;
+  window.__confirms = [true]; opsRevive(0);                        // the explicit authorized return (HP adjusted separately)
+  out.revived = !c.dead;
+  renderOps(); amt(0, 17); opsHP(0, 1);                            // the GM gives HP back: −16 → 1
+  out.backUp = c.hp === 1 && opsStateOf(c) === 'up';
+  renderOps(); amt(0, 17); opsHP(0, -1);                           // a SUBSEQUENT death is a new event
+  out.secondDeath = opsStateOf(c) === 'dead' && evs('death').length === 2;
+  // depletion: an explicit CON 0 is dead at positive HP
+  document.getElementById('o-adhoc').value = 'Husk'; document.getElementById('o-adhp').value = '10'; opsAdhoc(); renderOps();
+  const h = OPS.combat[1]; window.__prompts = ['0']; opsConSet(1);
+  out.depleted = h.con === 0 && h.conSrc === 'GM-set' && opsStateOf(h) === 'dead';
+  // nonability: the construct stands at positive HP and is DESTROYED at 0
+  document.getElementById('o-adhoc').value = 'Golem'; document.getElementById('o-adhp').value = '12'; opsAdhoc(); renderOps();
+  const g = OPS.combat[2]; window.__prompts = ['-']; opsConSet(2); renderOps();
+  out.constructUp = g.con === '—' && opsStateOf(g) === 'up';
+  amt(2, 12); opsHP(2, -1);
+  const dg = evs('death').pop();
+  out.destroyed = opsStateOf(g) === 'destroyed' && dg.data && dg.data.how === 'destroyed';
+  // the assumed 10 (Adam's neutral default): a blank hand-added seat dies at −10
+  document.getElementById('o-adhoc').value = 'Blank'; document.getElementById('o-adhp').value = '5'; opsAdhoc(); renderOps();
+  const bk = OPS.combat[3];
+  amt(3, 6); opsHP(3, -1); out.assumedDying = opsStateOf(bk) === 'dying';   // −1 at mod 0
+  amt(3, 9); opsHP(3, -1); out.assumedDead = opsStateOf(bk) === 'dead';     // −10 = −score
+  return out;
+}, HELPERS);
+ck('CT12. COM-12: depletion/nonability/assumed-10 per the rulings; death latches; revival is explicit',
+  r12.atZero && r12.grace && r12.dying && r12.stableNeg && r12.zeroConscious && r12.dead && r12.latched && r12.noSecond && r12.revived && r12.backUp && r12.secondDeath && r12.depleted && r12.constructUp && r12.destroyed && r12.assumedDying && r12.assumedDead, JSON.stringify(r12));
+
+// ---- CT13 (COM-13 GMF + the falls alignment): integers only; the table shows what the Chronicler records ----
+const r13 = await page.evaluate(async (H) => {
+  const { evs, reset, amt } = eval(H); const out = {};
+  reset(); show('ops');
+  OPS.combat.push({ id: 'c' + (++OPS.seq), src: 'foe', fam: 'wolf', vi: 0, name: 'Wolf #1', init: null, hp: 13, maxhp: 13, cond: [] });
+  renderOps();
+  amt(0, '1.9'); opsHP(0, -1);
+  out.fractionRefused = OPS.combat[0].hp === 13;                   // her floored 1 is dead
+  amt(0, 13); opsHP(0, -1);                                       // to exactly 0
+  const d = evs('death');
+  out.fallsOnce = d.length === 1 && d[0].data && d[0].data.how === 'falls';
+  out.aligned = opsStateOf(OPS.combat[0]) === 'down';              // the table matches the record
+  renderOps(); amt(0, 2); opsHP(0, -1);
+  out.noRepeat = evs('death').length === 1;
+  return out;
+}, HELPERS);
+ck('CT13. COM-13/12: 1.9 refuses; a CON-unknown foe at 0 shows DOWN and falls exactly once',
+  r13.fractionRefused && r13.fallsOnce && r13.aligned && r13.noRepeat, JSON.stringify(r13));
 
 // ---- CT4 (CC-4): events carry the SEAT id — twins never blur ----
 const r4 = await page.evaluate(async (H) => {
