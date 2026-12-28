@@ -456,6 +456,49 @@ await t('LL16. IRO-15: losing the CON-granting level re-prices every surviving d
   return (down && back && control && wounded) || { down, back, control, wounded, at: c.currentHP + '/' + c.maxHP };
 });
 
+await t('LL17. IRO-18 (Adam\'s ruling): loss and Restoration XP price at the RESULTING ECL — RLM and Mutant levels count', async () => {
+  const run = async (race, mp, eclBefore) => {
+    const c = __qb([{ name: 'Fighter', levels: 4 }], 'LL17');
+    if (race !== 'Human') c.race = race;
+    if (mp) { c.mpGrants = [{ amount: mp, note: 'probe' }]; }
+    c.attrs[2] = 10; c.attrsBase = c.attrs.slice();
+    delete c.levelEvents;
+    refreshEclXp(c);
+    c.xp = xpThreshold(eclBefore) + 500; save();                     // her: 500 above the starting floor
+    if (c.ecl !== eclBefore) return { bad: 'fixture ecl ' + c.ecl };
+    const id = __drain(c, 1, 'Wight');
+    __confirms.length = 0; __choices.length = 0;
+    await llAdjudicate(id, false);
+    const lostXp = c.xp, lostNext = c.xpNext, lostEcl = c.ecl;
+    __confirms.length = 0; __choices.length = 0;
+    await llRestoration();
+    return { lostXp, lostNext, lostEcl, backXp: c.xp, backNext: c.xpNext, backEcl: c.ecl };
+  };
+  const T = (e) => xpThreshold(e);
+  const mid = (e) => Math.round((T(e) + T(e + 1)) / 2);
+  // her five fixtures: Human / Aasimar / ML+1 / ML+2 / Aasimar+ML+2
+  const rows = [
+    ['Human', 0, 4], ['Aasimar', 0, 5], ['Human', 10, 5], ['Human', 20, 6], ['Aasimar', 20, 7],
+  ];
+  for (const [race, mp, e] of rows) {
+    const r = await run(race, mp, e);
+    const ok = r.lostEcl === e - 1 && r.lostXp === mid(e - 1) && r.lostNext === T(e)
+      && r.backEcl === e && r.backXp === T(e) && r.backNext === T(e + 1);
+    if (!ok) return { race, mp, e, r, want: { xp: mid(e - 1), floor: T(e) } };
+  }
+  // XP legitimately earned above the floor survives Restoration
+  const c = __qb([{ name: 'Fighter', levels: 4 }], 'LL17b');
+  c.attrs[2] = 10; delete c.levelEvents; refreshEclXp(c); c.xp = T(4) + 500; save();
+  const id = __drain(c, 1, 'Wight');
+  __confirms.length = 0; __choices.length = 0;
+  await llAdjudicate(id, false);
+  c.xp += 3000; save();                                              // earned while level 3 (above T(4)=6000? 4500+3000=7500 > 6000)
+  __confirms.length = 0; __choices.length = 0;
+  await llRestoration();
+  const kept = c.xp === 7500;                                        // the floor never steals earned XP
+  return kept || { kept, xp: c.xp };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

@@ -203,6 +203,34 @@ await t('CX9. CIP-12b: namesakes with coinciding id tails still export to distin
   return (fa !== fb && fa.startsWith('Twin_') && fb.startsWith('Twin_')) || { fa, fb };
 });
 
+// ================= CIP-9c — the import captures evidence before the Sheet =================
+await t('CX10. CIP-9c: Sheet-first after import cannot launder the impostor — evidence is captured at the import write', async () => {
+  // forge the damaged traveling record in this profile, then evict it
+  let c = __seed();
+  c = await __editSaveUnchanged();
+  const race = c.race;
+  const trueDef = JSON.parse(JSON.stringify(RACES[race]));
+  const record = JSON.parse(JSON.stringify(c));
+  delete record._monstrous; delete record._monstrousUnresolved;      // the damaged legacy file
+  record.id = 'traveler-9c';
+  chars.length = 0; curId = null; save();
+  // the receiving profile knows a same-name IMPOSTOR
+  const impostor = JSON.parse(JSON.stringify(trueDef)); impostor.ecl = 1;
+  RACES[race] = impostor; monstrousStore.races[race] = impostor;
+  // her route 2: import → Sheet directly (no export in between)
+  importRosterFile({ files: [new File([JSON.stringify([record])], 'r.json', { type: 'application/json' })], value: '' });
+  await new Promise(r => setTimeout(r, 150));
+  const c2 = chars.find(x => x.id === 'traveler-9c');
+  const captured = c2 && c2._monstrousUnresolved && c2._monstrousUnresolved.rlm === 2 && !c2._monstrous;
+  curId = c2.id; refreshEclXp(c2); renderSheet(); save();            // the laundering route
+  const held = c2.ecl === 6
+    && JSON.parse(storeGet('dxd20v2_chars')).find(x => x.id === 'traveler-9c').ecl === 6;
+  const named = monstrousExportCheck([c2]).length === 1 && !c2._monstrous;   // no +1 embedded
+  RACES[race] = trueDef; monstrousStore.races[race] = trueDef;       // recovery
+  const resolved = monstrousHeal(c2) === 'healed' && c2._monstrous.raceDef.ecl === 2;
+  return (captured && held && named && resolved) || { captured, held, named, resolved, ecl: c2 && c2.ecl };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
