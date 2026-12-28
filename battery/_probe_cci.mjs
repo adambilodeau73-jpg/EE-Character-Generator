@@ -1,0 +1,138 @@
+// _probe_cci.mjs — §318: CREATURE–CHARACTER INTEROPERABILITY, first cut
+// (Astra's CCI-1, Critical — the preserve-trap's FIFTH bite) + the B–D
+// verification strays that ride the same CG ship (COM-13 fractional inputs,
+// COM-14 the exported initiative total under Adam's DEX-check ruling).
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer';
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+const html = readFileSync(process.env.CG_FILE || resolve(__dir, '../index.html'), 'utf8');
+const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(html); });
+await new Promise(r => server.listen(8833, '127.0.0.1', r));
+
+const results = [];
+const mark = (id, pass, note = '') => { results.push({ id, pass }); console.log(`${pass ? '  ✓' : '  ✗ FAIL'} ${id}${note ? ' — ' + note : ''}`); };
+
+const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+const page = await browser.newPage();
+const consoleErrors = [];
+page.on('console', m => { if (m.type() === 'error' && !/favicon/i.test(m.text())) consoleErrors.push(m.text().slice(0, 200)); });
+page.on('pageerror', e => consoleErrors.push('pageerror: ' + String(e).slice(0, 200)));
+await page.evaluateOnNewDocument(() => { window.print = () => {}; });
+await page.goto('http://127.0.0.1:8833/', { waitUntil: 'load', timeout: 120000 });
+await page.waitForFunction('typeof qdBespokeBuild === "function" && typeof importCreatureSeed === "function"', { timeout: 60000 });
+
+const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, r === true || (r && r.pass === true), (r && r.note) || (r === true ? '' : JSON.stringify(r).slice(0, 340))); } catch (e) { mark(id, false, String(e).slice(0, 340)); } };
+
+await page.evaluate(() => {
+  window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
+  window.confirmModal = async () => true;
+  window.confirm = () => true;
+  window.__editSaveUnchanged = async () => { editCurrentChar(); await saveCharacter(); return chars.find(x => x.id === curId); };
+  window.__qb = (steps, name) => {
+    const r = qdBespokeBuild({ steps, sixLevels: { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name, occupation: '' });
+    if (!r.ok) throw new Error('build failed: ' + r.reason);
+    chars.length = 0; chars.push(r.char); curId = r.char.id; save();
+    return r.char;
+  };
+  window.__seed = () => {
+    chars.length = 0;
+    importCreatureSeed({
+      fam: 'Probe Ogre', label: 'Probe Ogre', type: 'Giant', size: 'Large',
+      hit_dice: '4d8+8 (26 hp)', level_adjustment: '+2',
+      attributes: 'Str 21, Dex 8, Con 15, Int 6, Wis 10, Cha 7',
+      touch_full_ac_t_ac: '16 (full), +5 natural', t_ac_system_adj: '+25 HP',
+      advancement: '5-8 HD',
+    });
+    const c = chars[chars.length - 1];
+    curId = c.id; save();
+    return c;
+  };
+});
+
+// ================= CCI-1 — the snapshot survives, heals, and never goes stale =================
+await t('CX1. CCI-1: an unchanged edit-save KEEPS the _monstrous snapshot — the record stays portable', async () => {
+  const c0 = __seed();
+  const hadSnap = !!c0._monstrous;
+  const ecl0 = c0.totalLvl, race0 = c0.race;
+  let c = c0;
+  for (let i = 0; i < 2; i++) c = await __editSaveUnchanged();     // her bite: one pass stripped it
+  const survives = !!c._monstrous && c._monstrous.raceName === race0 && c.race === race0;
+  const stable = c.totalLvl === ecl0;
+  return (hadSnap && survives && stable) || { hadSnap, survives, stable, race: c.race };
+});
+
+await t('CX2. CCI-1: a bitten record HEALS from uniquely matching definitions; lost evidence is NAMED, never repriced', async () => {
+  const c = __seed();
+  const race = c.race;
+  // the bitten legacy record: snapshot gone, registry still live
+  delete c._monstrous; save();
+  const healed = monstrousHeal(c) === 'healed'
+    && c._monstrous && c._monstrous.raceName === race
+    && JSON.stringify(c._monstrous.raceDef) === JSON.stringify(RACES[race]);
+  // evidence gone too: the export names the dependency and the record stands
+  delete c._monstrous;
+  const _saved = { r: RACES[race], s: monstrousStore.races[race] };
+  delete RACES[race]; delete monstrousStore.races[race];
+  const missing = monstrousHeal(c) === 'missing' && !c._monstrous;
+  const lost = monstrousExportCheck([c]);
+  const named = lost.length === 1 && lost[0] === c.name && c.race === race;   // preserved, not repriced
+  RACES[race] = _saved.r; monstrousStore.races[race] = _saved.s;              // restore the registry
+  const healsBack = monstrousHeal(c) === 'healed';
+  return (healed && missing && named && healsBack) || { healed, missing, named, healsBack };
+});
+
+await t('CX3. CCI-1: a DELIBERATE race change drops the stale snapshot — base heroes carry none', async () => {
+  const c = __seed();
+  editCurrentChar();
+  document.getElementById('c-race').value = 'Human';               // the GM re-races the hero
+  await saveCharacter();
+  const c2 = chars.find(x => x.id === curId);
+  const dropped = c2.race === 'Human' && !c2._monstrous;           // no stale defs ride along
+  const base = __qb([{ name: 'Fighter', levels: 3 }], 'CX3b');
+  const c3 = await __editSaveUnchanged();
+  const baseClean = !c3._monstrous && monstrousHeal(c3) === 'base';
+  return (dropped && baseClean) || { dropped, baseClean, race: c2.race, snap: !!c2._monstrous };
+});
+
+// ================= COM-13 — the ORIGINAL number is validated =================
+await t('CX4. COM-13: 1.9 is refused at all four adjustment doors — nothing floors into an amount nobody entered', () => {
+  const c = __qb([{ name: 'Fighter', levels: 6 }], 'CX4');
+  c.currentHP = 40; c.nlDmg = 10; save();
+  const el = document.getElementById('tr-hp-adj');
+  el.value = '1.9'; adjustHP('dmg');
+  const dmgRefused = c.currentHP === 40;
+  el.value = '1.9'; adjustHP('heal');
+  const healRefused = c.currentHP === 40;
+  el.value = '1.9'; adjustNL('dmg');
+  const nlRefused = c.nlDmg === 10;
+  el.value = '1.9'; adjustNL('heal');
+  const nlHealRefused = c.nlDmg === 10;
+  el.value = '2'; adjustHP('dmg');
+  const legal = c.currentHP === 38;
+  return (dmgRefused && healRefused && nlRefused && nlHealRefused && legal) || { dmgRefused, healRefused, nlRefused, nlHealRefused, legal };
+});
+
+// ================= COM-14 — the export carries the complete initiative check =================
+await t('CX5. COM-14 (Adam\'s DEX-check ruling): the export stamps init.total — Improved Initiative rides, DEX alone does not win', () => {
+  const a = __qb([{ name: 'Fighter', levels: 4 }], 'CX5a');
+  a.attrs[1] = 14; a.feats = (a.feats || []).concat([{ name: 'Improved Initiative' }]);
+  monstrousExportCheck([a]);
+  const withFeat = a.initTotal === 6;                              // +2 DEX +4 feat
+  const b = __qb([{ name: 'Fighter', levels: 4 }], 'CX5b');
+  b.attrs[1] = 18;
+  monstrousExportCheck([b]);
+  const dexOnly = b.initTotal === 4;                               // her tie: DEX 14 + feat beats DEX 18
+  const zero = (() => { const z = __qb([{ name: 'Fighter', levels: 1 }], 'CX5z'); z.attrs[1] = 10; monstrousExportCheck([z]); return z.initTotal === 0; })();   // an explicit 0 is a real value
+  return (withFeat && dexOnly && zero) || { withFeat, dexOnly, zero, a: a.initTotal, b: b.initTotal };
+});
+
+await browser.close();
+server.close();
+const passed = results.filter(r => r.pass).length;
+console.log(`${passed}/${results.length} checks passed · ${consoleErrors.length} console errors`);
+if (consoleErrors.length) console.log(consoleErrors.slice(0, 6).join('\n'));
+process.exit(passed === results.length && !consoleErrors.length ? 0 : 1);

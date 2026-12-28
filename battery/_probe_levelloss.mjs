@@ -233,6 +233,77 @@ await t('LL10. CC-9: a redirected loss restores IN ORDER — index, first flag, 
   return (removed && order1 === order0 && rolls1) || { removed, order0, order1, rolls1 };
 });
 
+await t('LL11. CC-10: an OWED level is no longer adjudicable — no erasure, no double charge, one commit', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 5 }], 'LL11');
+  const id = __drain(c, 1, 'Wraith touch');
+  __confirms.length = 0; __confirms.push(false);                 // fail, then abandon the unwind
+  __choices.length = 0; __choices.push(null);
+  await llAdjudicate(id, false);
+  const e = c.negLevels.find(x => x.id === id);
+  const owed = e && e.count === 1 && e.pendingLoss === 1;
+  // her erasure: a late "passed" removed the whole obligation at level 5
+  await llAdjudicate(id, true);
+  const noErase = c.negLevels.some(x => x.id === id)
+    && c.negLevels.find(x => x.id === id).pendingLoss === 1
+    && c.classes.find(x => x.name === 'Fighter').level === 5;
+  // her double charge: a second "failed" made two losses payable
+  await llAdjudicate(id, false);
+  const noDouble = c.negLevels.find(x => x.id === id).pendingLoss === 1;
+  // the rendered panel offers no save for a fully-owed entry — only resolve
+  renderTracker();
+  const panel = (document.getElementById('tr-levelloss') || {}).innerHTML || '';
+  const noButtons = !/llAdjudicate\('.{0,24}', true\)/.test(panel) && /llResolvePendingLoss/.test(panel);
+  // overlapping resolves commit exactly once
+  __confirms.length = 0; __choices.length = 0;
+  await Promise.all([llResolvePendingLoss(id), llResolvePendingLoss(id)]);
+  const once = c.classes.find(x => x.name === 'Fighter').level === 4
+    && (c.lostLevels || []).length === 1
+    && !(c.negLevels || []).some(x => x.id === id);
+  // Restoration's bulk clear cannot erase a standing debt
+  const id2 = __drain(c, 2, 'Spectre touch');
+  __confirms.length = 0; __confirms.push(false); __choices.length = 0; __choices.push(null);
+  await llAdjudicate(id2, false);                                // one of the two is now owed
+  __choices.length = 0; __choices.push('Remove negative');
+  await llRestoration();
+  const e2 = (c.negLevels || []).find(x => x.id === id2);
+  const debtStands = e2 && e2.pendingLoss === 1 && e2.count === 1;
+  return (owed && noErase && noDouble && noButtons && once && debtStands) || { owed, noErase, noDouble, noButtons, once, debtStands };
+});
+
+await t('LL12. CC-11: Restoration heals the chronology AT ITS PLACE — events, dice and the next default target', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 1 }], 'LL12');
+  // her fixture: Fighter 4 / Rogue 1, latest events Rogue then Fighter,
+  // rolls [10,6,7,3,8] — all five event-era (pre = 0)
+  c.classes = [{ name: 'Fighter', tier: 'basic', level: 4, first: true }, { name: 'Rogue', tier: 'basic', level: 1 }];
+  c.totalLvl = 5; c.xp = xpThreshold(5); c.xpNext = xpThreshold(6);
+  c.hpRolls = [10, 6, 7, 3, 8];
+  c.levelEvents = [
+    { className: 'Fighter', tier: 'basic', level: 1, hpRoll: 10, at: 'p' },
+    { className: 'Fighter', tier: 'basic', level: 2, hpRoll: 6, at: 'p' },
+    { className: 'Fighter', tier: 'basic', level: 3, hpRoll: 7, at: 'p' },
+    { className: 'Rogue',  tier: 'basic', level: 1, hpRoll: 3, at: 'p' },
+    { className: 'Fighter', tier: 'basic', level: 4, hpRoll: 8, at: 'p' },
+  ];
+  save();
+  const id = __drain(c, 1, 'Vampire slam');
+  __confirms.length = 0; __confirms.push(false);                 // decline the default (Fighter, the last event)…
+  __choices.length = 0; __choices.push('Rogue');                 // …redirect to Rogue
+  await llAdjudicate(id, false);
+  const removed = !c.classes.some(x => x.name === 'Rogue') && c.hpRolls.join(',') === '10,6,7,8';
+  __confirms.length = 0; __choices.length = 0;                   // Restoration (the only option; window confirmed)
+  await llRestoration();
+  const rollsBack = c.hpRolls.join(',') === '10,6,7,3,8';        // her reorder: [10,6,7,8,3]
+  const evOrder = (c.levelEvents || []).map(ev => ev.className[0] + ev.level).join(',');
+  const eventsBack = evOrder === 'F1,F2,F3,R1,F4';               // her reorder: …,F4,R1
+  // the next DEFAULT loss points at Fighter again, not the re-pushed Rogue
+  const id2 = __drain(c, 1, 'Wight slam');
+  __confirms.length = 0; __choices.length = 0;                   // accept the event-named default
+  await llAdjudicate(id2, false);
+  const nextDefault = c.classes.find(x => x.name === 'Fighter').level === 3
+    && c.classes.find(x => x.name === 'Rogue').level === 1;
+  return (removed && rollsBack && eventsBack && nextDefault) || { removed, rollsBack, eventsBack, evOrder, nextDefault, rolls: c.hpRolls.join(',') };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
