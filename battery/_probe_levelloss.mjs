@@ -28,7 +28,11 @@ await page.waitForFunction('typeof qdBespokeBuild === "function" && typeof negLe
 const t = async (id, fn) => { try { const r = await page.evaluate(fn); mark(id, r === true || (r && r.pass === true), (r && r.note) || (r === true ? '' : JSON.stringify(r).slice(0, 340))); } catch (e) { mark(id, false, String(e).slice(0, 340)); } };
 
 await page.evaluate(() => {
-  window.openChoiceModal = (title, opts, cb) => cb(opts && opts.length ? opts[0] : null);
+  window.__choices = [];
+  window.openChoiceModal = (title, opts, cb) => {
+    if (__choices.length && opts && opts.length) { const w = __choices.shift(); return cb(w === null ? null : (opts.find(o => o.includes(w)) || opts[0])); }
+    cb(opts && opts.length ? opts[0] : null);
+  };
   window.__confirms = [];
   window.confirmModal = async () => (__confirms.length ? __confirms.shift() : true);
   window.confirm = () => (__confirms.length ? __confirms.shift() : true);
@@ -164,6 +168,69 @@ await t('LL7. cybernetic overload: the chosen power locks at BOTH cast doors and
   const lifts = !c.cyberPowerLock;
   return (overloaded && locked && refused && othersFree && lifts)
     || { overloaded, locked, refused, othersFree, lifts, lock: c.cyberPowerLock };
+});
+
+// ========== §316 — batch B (CC-8/CC-7/CC-9; the 12-28 sitting) ==========
+await t('LL8. CC-8: a failed save\'s obligation SURVIVES cancel — and resolves exactly once', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 8 }], 'LL8');
+  const id = __drain(c, 1, 'Wight slam');
+  __confirms.length = 0; __confirms.push(false);                 // the unwind's confirm declined...
+  __choices.length = 0; __choices.push(null);                    // ...and the picker cancelled
+  await llAdjudicate(id, false);
+  const e = c.negLevels.find(x => x.id === id);
+  const owed = e && e.pendingLoss === 1 && e.count === 1
+    && c.classes.find(x => x.name === 'Fighter').level === 8
+    && !(c.lostLevels || []).length;                             // nothing mutated, the debt stands
+  __confirms.length = 0; __choices.length = 0;                   // resume: commit
+  await llResolvePendingLoss(id);
+  const committed = c.classes.find(x => x.name === 'Fighter').level === 7
+    && (c.lostLevels || []).length === 1
+    && !(c.negLevels || []).some(x => x.id === id);              // the entry cleared ON the commit
+  await llResolvePendingLoss(id);                                // a second resolve is a no-op
+  const once = c.classes.find(x => x.name === 'Fighter').level === 7 && c.lostLevels.length === 1;
+  return (owed && committed && once) || { owed, committed, once, e };
+});
+
+await t('LL9. CC-7: the event log IS the chronology — Fighter advanced last loses, not the array\'s tail Rogue', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 3 }], 'LL9');
+  c.classes.push({ name: 'Rogue', tier: 'basic', level: 1 });
+  c.totalLvl = 4; c.xp = xpThreshold(5); c.xpNext = xpThreshold(5); save();
+  // advance Fighter 3→4 through the real level-up: the EVENT records it
+  _pendingLevelUp = { char: c, options: [{ kind: 'advance', idx: 0, label: 'Fighter (Lvl 3→4)', classRef: c.classes[0] }], choice: null, newClassTier: 'basic', newClassName: null, careerPathException: false, hpRoll: 7, hpDieSize: 10 };
+  _pendingLevelUp.choice = _pendingLevelUp.options[0];
+  lvlupRenderClassChoice();
+  __confirms.length = 0;
+  lvlupCommit(true);
+  const ev = (c.levelEvents || [])[c.levelEvents.length - 1];
+  const recorded = ev && ev.className === 'Fighter' && ev.level === 4 && ev.hpRoll === 7;
+  const rollsN = c.hpRolls.length;
+  // the drain-failed unwind targets FIGHTER (the event), not Rogue (the tail)
+  const id = __drain(c, 1, 'Spectre touch');
+  __confirms.length = 0;                                         // confirm the event-named default
+  await llAdjudicate(id, false);
+  const fighterLost = c.classes.find(x => x.name === 'Fighter').level === 3
+    && c.classes.find(x => x.name === 'Rogue').level === 1;
+  const rollOwned = c.hpRolls.length === rollsN - 1 && c.lostLevels[0].hpRoll === 7;   // the event's own die left
+  const eventPopped = !(c.levelEvents || []).some(x => x === ev);
+  return (recorded && fighterLost && rollOwned && eventPopped) || { recorded, fighterLost, rollOwned, eventPopped, ev };
+});
+
+await t('LL10. CC-9: a redirected loss restores IN ORDER — index, first flag, and the dice walk intact', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 1 }], 'LL10');
+  c.classes.push({ name: 'Rogue', tier: 'basic', level: 4 });
+  c.totalLvl = 5; save();
+  const order0 = c.classes.map(e => e.name + e.level + (e.first ? 'F' : '')).join(',');
+  const rolls0 = c.hpRolls.slice();
+  const id = __drain(c, 1, 'Vampire slam');
+  __confirms.length = 0; __confirms.push(false);                 // decline the default…
+  __choices.length = 0; __choices.push('Fighter');               // …and redirect to Fighter 1 (the first class)
+  await llAdjudicate(id, false);
+  const removed = !c.classes.some(e => e.name === 'Fighter') && c.lostLevels[0].entryIdx === 0 && c.lostLevels[0].first === true;
+  __confirms.length = 0; __choices.length = 0;
+  await llRestoration();                                         // R10: the snapshot returns AT ITS INDEX
+  const order1 = c.classes.map(e => e.name + e.level + (e.first ? 'F' : '')).join(',');
+  const rolls1 = c.hpRolls.join(',') === rolls0.join(',');
+  return (removed && order1 === order0 && rolls1) || { removed, order0, order1, rolls1 };
 });
 
 await browser.close();

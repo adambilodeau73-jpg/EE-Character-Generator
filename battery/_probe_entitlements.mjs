@@ -671,6 +671,63 @@ await t('EN21. PD-21: Lead is a metal, TS 2+ is engineered by definition, and on
     || { leadSword, leadSickle, engineered, adamantine, adamantium, unknownGM, steelSickleStill, duralloySickleStill };
 });
 
+// ========== §316 — the spell-commitment pass (PD-22/23/24; batch B) ==========
+await t('EN22. PD-23: two releases against one instance = one effect — the commitment reserves exactly one', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN22');
+  c.attrs[4] = 19; save();
+  const stats = computeCasterStats(c);
+  const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const key = 'Cleric:' + ctr.level;
+  c.preparedSlots = { divine: { [key]: [{ name: 'Alarm', dispName: 'Alarm', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: key, ctr, budget: 99 });
+  __confirms.length = 0;
+  await Promise.all([castPreparedAt(0, 0), castPreparedAt(0, 0)]);   // the concurrent pair
+  const once = c.preparedSlots.divine[key][0].cast === 1;            // 1 of 1, never 2 of 1
+  return once || { cast: c.preparedSlots.divine[key][0].cast };
+});
+
+await t('EN23. PD-22: a realm change while the chooser is open HARD-refuses at commitment — no door at scale 0', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN23');
+  c.druidOption = true; c.attrs[4] = 19; save();
+  const stats = computeCasterStats(c);
+  const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const key = 'Cleric:' + ctr.level;
+  c.preparedSlots = { divine: { [key]: [{ name: 'Entangle', dispName: 'Entangle', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: key, ctr, budget: 99 });
+  const _origModal = window.openChoiceModal;
+  window.openChoiceModal = (title, opts, cb) => {                    // the realm flips WHILE choosing
+    c.realmOverlay = { axes: { divine: 0 } };
+    cb(opts && opts.length ? opts[0] : null);
+  };
+  __confirms.length = 0;                                             // any door offered would default-approve — none may open
+  await convertPreparedAt(0, 0);
+  window.openChoiceModal = _origModal;
+  const held = c.preparedSlots.divine[key][0].cast === 0;            // refused, kept, unspent
+  delete c.realmOverlay; save();
+  return held || { cast: c.preparedSlots.divine[key][0].cast };
+});
+
+await t('EN24. PD-24: a duplicate contributor key authorizes NOTHING — the instance keeps for review', async () => {
+  const c = __qb([{ name: 'Cleric', levels: 9 }], 'EN24');
+  c.attrs[4] = 19; save();
+  const stats = computeCasterStats(c);
+  const ctr = stats.divine.contributors.find(x => x.class === 'Cleric');
+  const key = 'Cleric:' + ctr.level;
+  const single = liveCtrOf(c, 'divine', key) !== null;               // the sole owner still releases
+  // inject the duplicate: a second Cleric entry at the same level
+  c.classes.push({ name: 'Cleric', tier: 'basic', level: ctr.level });
+  const dup = liveCtrOf(c, 'divine', key) === null;                  // two matches = none authorized
+  c.preparedSlots = { divine: { [key]: [{ name: 'Alarm', dispName: 'Alarm', lvl: 1, baseLvl: 1, qty: 1, cast: 0, cost: 1, free: false, metas: [] }] } };
+  _prepCtrs.length = 0;
+  _prepCtrs.push({ poolName: 'divine', ctrKey: key, ctr, budget: 99 });
+  __confirms.length = 0;
+  await castPreparedAt(0, 0);
+  const held = c.preparedSlots.divine[key][0].cast === 0;            // preserved for review
+  return (single && dup && held) || { single, dup, held };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
