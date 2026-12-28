@@ -315,7 +315,7 @@ await t('LL13. IRO-1: every durable checkpoint is settled or untouched — a rel
   };
   const shape = (x) => ({
     lvl: (x.classes.find(e => e.name === 'Fighter') || {}).level || 0,
-    xp: x.xp, str: x.attrs[0],
+    xp: x.xp, str: x.attrs[0], ecl: x.ecl, next: x.xpNext,
     snaps: (x.lostLevels || []).length,
     owed: (x.negLevels || []).reduce((s, e) => s + (e.pendingLoss || 0), 0),
   });
@@ -328,7 +328,9 @@ await t('LL13. IRO-1: every durable checkpoint is settled or untouched — a rel
   __confirms.length = 0; __choices.length = 0;                   // accept the default target
   await llAdjudicate(id, false);
   localStorage.setItem = _set;
-  const settled = (x) => x.lvl === 3 && x.xp === 4500 && x.str === 13 && x.snaps === 1 && x.owed === 0;
+  // §321 (IRO-16): the FIRST settled write already carries ECL 3 and next XP
+  // 6,000 — the Sheet displays it without repairing it.
+  const settled = (x) => x.lvl === 3 && x.xp === 4500 && x.str === 13 && x.snaps === 1 && x.owed === 0 && x.ecl === 3 && x.next === 6000;
   const owedCk = (x) => x.lvl === 4 && x.xp === 9500 && x.str === 14 && x.snaps === 0 && x.owed === 1;
   const pristine = (x) => x.lvl === 4 && x.xp === 9500 && x.str === 14 && x.snaps === 0 && x.owed === 0;   // the drain landed, no save failed yet
   const untouched = (x) => owedCk(x);
@@ -400,6 +402,58 @@ await t('LL14. IRO-5 (Adam\'s decision 1): the wound RIDES the capacity change �
   await restore();
   const healed = c.currentHP === 19 && c.maxHP === 31;
   return (down && back && stable && damaged && healed) || { down, back, stable, damaged, healed, hp: c.currentHP + '/' + c.maxHP };
+});
+
+await t('LL15. IRO-14: the temporary drain releases before the permanent loss prices — the floor never clips the die', async () => {
+  const run = async (rolls, maxHP, curHP, expDrain, expSettled) => {
+    const c = __qb([{ name: 'Wizard', levels: rolls.length }], 'LL15');
+    c.attrs[2] = 10; c.attrsBase = c.attrs.slice();
+    c.hpRolls = rolls.slice(); c.maxHP = maxHP; c.currentHP = curHP;
+    c.totalLvl = rolls.length; c.xp = xpThreshold(rolls.length); c.xpNext = xpThreshold(rolls.length + 1);
+    delete c.levelEvents; save();
+    const id = __drain(c, 1, 'Wight'); save();                     // the choke-point reconciler applies −5
+    const drained = (c.currentHP + '/' + c.maxHP) === expDrain;
+    __confirms.length = 0; __choices.length = 0;
+    await llAdjudicate(id, false);                                 // fail → the actual loss settles
+    const settled = (c.currentHP + '/' + c.maxHP) === expSettled;
+    __confirms.length = 0; __choices.length = 0;
+    await llRestoration();
+    const restored = (c.currentHP + '/' + c.maxHP) === (curHP + '/' + maxHP);
+    return { drained, settled, restored, at: c.currentHP + '/' + c.maxHP };
+  };
+  const a = await run([4, 4], 8, 6, '1/3', '2/4');                 // her first fixture: observed 4/6 before the fix
+  const b2 = await run([4, 1, 4], 9, 7, '2/4', '3/5');             // her second: observed 4/6
+  return (a.drained && a.settled && a.restored && b2.drained && b2.settled && b2.restored) || { a, b2 };
+});
+
+await t('LL16. IRO-15: losing the CON-granting level re-prices every surviving die — and Restoration returns it all', async () => {
+  const mk = (con, maxHP, curHP) => {
+    const c = __qb([{ name: 'Fighter', levels: 4 }], 'LL16');
+    c.attrs = [10, 10, con, 10, 10, 10]; c.attrsBase = c.attrs.slice();
+    c.hpRolls = [10, 6, 7, 8]; c.maxHP = maxHP; c.currentHP = curHP;
+    c.totalLvl = 4; c.xp = 9500; c.xpNext = xpThreshold(5);
+    delete c.levelEvents; save();
+    return c;
+  };
+  const lose = async (c) => { const id = __drain(c, 1, 'Wight'); __confirms.length = 0; __choices.length = 0; await llAdjudicate(id, false); };
+  const restore = async () => { __confirms.length = 0; __choices.length = 0; await llRestoration(); };
+  // her fixture: CON 16 is the boundary attribute — 41/43 → 27/29 (observed 30/32)
+  let c = mk(16, 43, 41);
+  await lose(c);
+  const down = c.currentHP === 27 && c.maxHP === 29 && c.attrs[2] === 15;
+  await restore();
+  const back = c.currentHP === 41 && c.maxHP === 43 && c.attrs[2] === 16;
+  // her control: CON 15 → 14 keeps the +2 modifier — 37/39 → 27/29
+  c = mk(15, 39, 37);
+  await lose(c);
+  const control = c.currentHP === 27 && c.maxHP === 29;
+  // her intervening-damage case: −3 after the loss → 38/43 restored
+  c = mk(16, 43, 41);
+  await lose(c);
+  c.currentHP -= 3; save();
+  await restore();
+  const wounded = c.currentHP === 38 && c.maxHP === 43;
+  return (down && back && control && wounded) || { down, back, control, wounded, at: c.currentHP + '/' + c.maxHP };
 });
 
 await browser.close();

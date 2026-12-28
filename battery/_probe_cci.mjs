@@ -165,6 +165,44 @@ await t('CX7. CIP-12: Zoë, Zo and 雪 export to distinct, non-empty filenames �
   return (distinct && unicodeKept && nonEmpty && nameKept) || { a, b2, c3, d, distinct, unicodeKept, nonEmpty };
 });
 
+// ================= CIP-9b — the rejection's evidence survives the Sheet =================
+await t('CX8. CIP-9b: Sheet, save, reload and re-export cannot let a rejected impostor validate itself — ECL holds until an explicit resolution', async () => {
+  let c = __seed();
+  c = await __editSaveUnchanged();                                   // stamps the stored ECL (6 = 4 + RLM 2)
+  const race = c.race;
+  const trueDef = RACES[race];
+  const impostor = JSON.parse(JSON.stringify(trueDef)); impostor.ecl = 1;
+  delete c._monstrous;
+  RACES[race] = impostor; monstrousStore.races[race] = impostor;      // the damaged record meets the impostor
+  const refused = monstrousHeal(c) === 'missing'
+    && c._monstrousUnresolved && c._monstrousUnresolved.rlm === 2;    // the evidence persists
+  // her laundering sequence: Sheet → save → reload → export, twice
+  let held = true;
+  for (let i = 0; i < 2; i++) {
+    refreshEclXp(c); renderSheet();                                   // the recompute that used to adopt the +1
+    c = await __editSaveUnchanged();
+    const disk = JSON.parse(storeGet('dxd20v2_chars')).find(x => x.id === c.id);   // the reload view
+    const lost = monstrousExportCheck([c]);
+    if (c.ecl !== 6 || disk.ecl !== 6 || c._monstrous || lost.length !== 1) { held = false; break; }
+  }
+  // the explicit resolution: the corroborating definition arrives
+  RACES[race] = trueDef; monstrousStore.races[race] = trueDef;
+  const resolved = monstrousHeal(c) === 'healed' && !c._monstrousUnresolved && c._monstrous.raceDef.ecl === 2;
+  refreshEclXp(c);
+  const settled = c.ecl === 6;
+  return (refused && held && resolved && settled) || { refused, held, resolved, settled, ecl: c.ecl };
+});
+
+await t('CX9. CIP-12b: namesakes with coinciding id tails still export to distinct files', () => {
+  chars.length = 0;
+  const mk = (id) => { const r = qdBespokeBuild({ steps: [{ name: 'Fighter', levels: 1 }], sixLevels: { arcane: 5, divine: 5, heroic: 3, mutation: 0, psionic: 5, tech: 5 }, presetName: 'Custom', race: 'Human', hybrid: null, name: 'Twin', occupation: '' }); r.char.id = id; chars.push(r.char); return r.char; };
+  const a = mk('aa-001234'), b2 = mk('bb-001234');                    // her Twin_1234 pair
+  window.HTMLAnchorElement.prototype.click = function () { window.__dl = this.download; };
+  curId = a.id; exportCurrentHero(); const fa = window.__dl;
+  curId = b2.id; exportCurrentHero(); const fb = window.__dl;
+  return (fa !== fb && fa.startsWith('Twin_') && fb.startsWith('Twin_')) || { fa, fb };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

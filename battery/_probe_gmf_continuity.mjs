@@ -475,6 +475,38 @@ const r16 = await page.evaluate(async (H) => {
 ck('CT16. IRO-4: an unreadable library refuses the write (draft kept); malformed stays untouched; deletion goes by id',
   r16.two && r16.refused && r16.retried && r16.saveSafe && r16.delSafe && r16.byId, JSON.stringify(r16));
 
+// ---- CT17 (IRO-17): a verify-read failure never duplicates the landed write ----
+const r17 = await page.evaluate(async (H) => {
+  const { reset } = eval(H); const out = {};
+  reset(); show('forge');
+  localStorage.removeItem('gmf_encounters'); localStorage.removeItem('gmf_enc_pending');
+  TRAY = [{ fam: 'wolf', vi: 0, n: 4 }];
+  // the write LANDS but its verification read fails
+  const _get = localStorage.getItem.bind(localStorage);
+  let arm = false;
+  localStorage.getItem = (k) => { const v = _get(k); if (arm && k === 'gmf_encounters') { arm = false; throw new Error('verify read fail'); } return v; };
+  document.getElementById('f-encname').value = 'Four';
+  arm = false; const _origSet = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = (k, v) => { const r = _origSet(k, v); if (k === 'gmf_encounters') arm = true; return r; };
+  forgeSave();                                                      // lands, verify fails, draft kept
+  localStorage.getItem = _get; localStorage.setItem = _origSet;
+  out.kept = document.getElementById('f-encname').value === 'Four'
+    && JSON.parse(localStorage.getItem('gmf_encounters')).length === 1;
+  forgeSave();                                                      // her retry: used to append a twin
+  const lib = JSON.parse(localStorage.getItem('gmf_encounters'));
+  out.once = lib.length === 1 && lib[0].name === 'Four'
+    && document.getElementById('f-encname').value === '';
+  // two INTENTIONALLY identical encounters stay independent operations
+  document.getElementById('f-encname').value = 'Four'; forgeSave();
+  const lib2 = JSON.parse(localStorage.getItem('gmf_encounters'));
+  out.deliberate = lib2.length === 2 && lib2[0].id !== lib2[1].id;
+  forgeDel(99, lib2[0].id);
+  out.delById = JSON.parse(localStorage.getItem('gmf_encounters')).length === 1;
+  return out;
+}, HELPERS);
+ck('CT17. IRO-17: the retry recognizes its landed write (one row per operation); deliberate twins stay independent',
+  r17.kept && r17.once && r17.deliberate && r17.delById, JSON.stringify(r17));
+
 await browser.close();
 const realErrors = errors.filter(e => !/favicon|net::ERR/i.test(e));
 console.log(`== GMF CONTINUITY: ${pass}/${pass + fail} == · ${realErrors.length} page errors`);
