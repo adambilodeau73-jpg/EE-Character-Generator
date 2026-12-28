@@ -304,6 +304,104 @@ await t('LL12. CC-11: Restoration heals the chronology AT ITS PLACE — events, 
   return (removed && rollsBack && eventsBack && nextDefault) || { removed, rollsBack, eventsBack, evOrder, nextDefault, rolls: c.hpRolls.join(',') };
 });
 
+await t('LL13. IRO-1: every durable checkpoint is settled or untouched — a reload can never double a loss; a failed settlement persists nothing', async () => {
+  const fix = () => {
+    const c = __qb([{ name: 'Fighter', levels: 4 }], 'LL13');
+    c.attrs[0] = 14; c.attrsBase = c.attrs.slice();
+    c.hpRolls = [10, 6, 7, 8]; c.maxHP = 31; c.currentHP = 17;
+    c.xp = 9500; c.xpNext = xpThreshold(5); c.totalLvl = 4;
+    delete c.levelEvents; save();
+    return c;
+  };
+  const shape = (x) => ({
+    lvl: (x.classes.find(e => e.name === 'Fighter') || {}).level || 0,
+    xp: x.xp, str: x.attrs[0],
+    snaps: (x.lostLevels || []).length,
+    owed: (x.negLevels || []).reduce((s, e) => s + (e.pendingLoss || 0), 0),
+  });
+  // capture EVERY roster write during the failed-save flow
+  let c = fix();
+  const writes = [];
+  const _set = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = (k, v) => { if (k === 'dxd20v2_chars') writes.push(v); return _set(k, v); };
+  const id = __drain(c, 1, 'Wight slam');
+  __confirms.length = 0; __choices.length = 0;                   // accept the default target
+  await llAdjudicate(id, false);
+  localStorage.setItem = _set;
+  const settled = (x) => x.lvl === 3 && x.xp === 4500 && x.str === 13 && x.snaps === 1 && x.owed === 0;
+  const owedCk = (x) => x.lvl === 4 && x.xp === 9500 && x.str === 14 && x.snaps === 0 && x.owed === 1;
+  const pristine = (x) => x.lvl === 4 && x.xp === 9500 && x.str === 14 && x.snaps === 0 && x.owed === 0;   // the drain landed, no save failed yet
+  const untouched = (x) => owedCk(x);
+  const states = writes.map(w => shape(JSON.parse(w).find(x => x.name === 'LL13')));
+  // her table's two poisoned checkpoints (level 3 / 9,500 / owed 1 and
+  // level 3 / 4,500 / owed 1) must not exist — every write is pre-decision,
+  // owed-and-untouched, or fully settled
+  const atomic = states.length >= 2 && states.some(owedCk) && states.some(settled)
+    && states.every(s => settled(s) || owedCk(s) || pristine(s));
+  // REOPEN each checkpoint and resolve any owed loss: every branch ends
+  // settled (owed checkpoints) or exactly where it stood (the others)
+  let reopened = true;
+  for (const w of writes) {
+    const roster = JSON.parse(w);
+    chars.length = 0; for (const x of roster) chars.push(x);
+    curId = chars.find(x => x.name === 'LL13').id; save();
+    const cc = chars.find(x => x.id === curId);
+    const owedE = (cc.negLevels || []).find(e => (e.pendingLoss || 0) > 0);
+    __confirms.length = 0; __choices.length = 0;
+    if (owedE) { await llResolvePendingLoss(owedE.id); if (!settled(shape(cc))) { reopened = false; break; } }   // her reload took Fighter 4 to 2
+    else if (!settled(shape(cc)) && !pristine(shape(cc))) { reopened = false; break; }
+  }
+  // a FORCED settlement error persists nothing — the debt stands, memory rolls back
+  c = fix();
+  const id2 = __drain(c, 1, 'Spectre touch');
+  __confirms.length = 0; __confirms.push(false); __choices.length = 0; __choices.push(null);
+  await llAdjudicate(id2, false);                                // owed, unsettled
+  const e2 = c.negLevels.find(x => x.id === id2);
+  Object.defineProperty(e2, 'pendingLoss', { get: () => 1, set: () => { throw new Error('boom'); }, configurable: true });
+  __confirms.length = 0; __choices.length = 0;
+  await llResolvePendingLoss(id2);                               // the commit throws
+  const after = chars.find(x => x.name === 'LL13');
+  const rolledBack = untouched(shape(after));                    // memory = the last durable state
+  const disk = shape(JSON.parse(localStorage.getItem('dxd20v2_chars')).find(x => x.name === 'LL13'));
+  const diskClean = untouched(disk);
+  __confirms.length = 0; __choices.length = 0;                   // and the retry settles cleanly
+  await llResolvePendingLoss((after.negLevels || []).find(e => (e.pendingLoss || 0) > 0).id);
+  const retried = settled(shape(chars.find(x => x.name === 'LL13')));
+  return (atomic && reopened && rolledBack && diskClean && retried) || { atomic, reopened, rolledBack, diskClean, retried, states };
+});
+
+await t('LL14. IRO-5 (Adam\'s decision 1): the wound RIDES the capacity change — loss, Restoration, and intervening events', async () => {
+  const mk = () => {
+    const c = __qb([{ name: 'Fighter', levels: 4 }], 'LL14');
+    c.attrs[2] = 10; c.attrsBase = c.attrs.slice();               // CON 10: the Hit-Die delta is the roll alone
+    c.hpRolls = [10, 6, 7, 8]; c.maxHP = 31; c.currentHP = 17;
+    c.xp = 9500; c.xpNext = xpThreshold(5); c.totalLvl = 4; delete c.levelEvents; save();
+    return c;
+  };
+  const lose = async (c) => { const id = __drain(c, 1, 'Wight'); __confirms.length = 0; __choices.length = 0; await llAdjudicate(id, false); };
+  const restore = async () => { __confirms.length = 0; __choices.length = 0; await llRestoration(); };
+  // her core expectation: 17/31 → 9/23 → 17/31 (the old code gave 17/23 → 25/31)
+  let c = mk();
+  await lose(c);
+  const down = c.currentHP === 9 && c.maxHP === 23;
+  await restore();
+  const back = c.currentHP === 17 && c.maxHP === 31;
+  // a second cycle has NO drift (her 31/31 signature)
+  await lose(c); await restore();
+  const stable = c.currentHP === 17 && c.maxHP === 31;
+  // intervening damage: 9/23, 3 more damage, restore → 14/31
+  c = mk(); await lose(c);
+  c.currentHP -= 3; save();
+  await restore();
+  const damaged = c.currentHP === 14 && c.maxHP === 31;
+  // intervening healing: 9/23 + 2 → restore → 19/31
+  c = mk(); await lose(c);
+  c.currentHP += 2; save();
+  await restore();
+  const healed = c.currentHP === 19 && c.maxHP === 31;
+  return (down && back && stable && damaged && healed) || { down, back, stable, damaged, healed, hp: c.currentHP + '/' + c.maxHP };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
