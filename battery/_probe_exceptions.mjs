@@ -253,6 +253,100 @@ await t('X9. IRO-10: a declined later gate records nothing; both accepted reason
   return (nothing && both && withdrawn) || { nothing, both, withdrawn, n: exs.length };
 });
 
+// ---- X10 (PDI-8): a pending grant is bound to its subject ----
+await t('X10. PDI-8: the mid-choice character switch applies NOTHING to anyone; a fresh valid confirmation applies once', async () => {
+  const ada = __qb([{ name: 'Fighter', levels: 4 }], 'Ada');
+  const other = __qb([{ name: 'Fighter', levels: 4 }], 'Other');
+  ada.attrs[0] = 14; other.attrs[0] = 14;
+  chars.length = 0; chars.push(ada, other); curId = ada.id; save();
+  homebrewFeats.length = 0;
+  homebrewFeats.push({ name: 'Bright Eye', family: 'Heritage', desc: 'x', adj: [0, 0, 0, 0, 0, 0], choose: { n: 2, count: 1 }, grants: ['Improved Initiative'], waive: true, free: true });
+  hbRenderList();
+  hbGrant(0);                                                    // the chooser opens for Ada…
+  curId = other.id;                                              // …her clone/switch happens mid-choice
+  hbChoosePick(0);                                               // STR
+  const neither = ada.attrs[0] === 14 && other.attrs[0] === 14
+    && !(ada.feats || []).some(f => f.name === 'Bright Eye' || f.name === 'Improved Initiative')
+    && !(other.feats || []).some(f => f.name === 'Bright Eye' || f.name === 'Improved Initiative');   // her Other-at-16 is dead
+  curId = ada.id;                                                // the fresh, valid confirmation
+  hbGrant(0); hbChoosePick(0);
+  const once = ada.attrs[0] === 16 && (ada.feats || []).some(f => f.name === 'Bright Eye')
+    && (ada.feats || []).some(f => f.name === 'Improved Initiative')
+    && other.attrs[0] === 14 && !(other.feats || []).length;
+  return (neither && once) || { neither, once, a: ada.attrs[0], o: other.attrs[0] };
+});
+
+// ---- X11 (PDI-9): CON grants are capacity changes — the wound rides, the reversal prices at current HD ----
+await t('X11. PDI-9: grant/revoke round-trips every start (wounds, zero, negative); the reversal uses the CURRENT Hit Dice', async () => {
+  const mk = (cur) => {
+    const c = __qb([{ name: 'Fighter', levels: 4 }], 'XI');
+    c.attrs[2] = 10; c.attrsBase = c.attrs.slice(); c.maxHP = 31; c.currentHP = cur; c.totalLvl = 4;
+    chars.length = 0; chars.push(c); curId = c.id; save();
+    return c;
+  };
+  const r = { name: 'Stout Heart', family: 'Heritage', adj: [0, 0, 2, 0, 0, 0], grants: [], waive: true, free: true };
+  const out = {};
+  // her four rows, as the LAW expects them
+  for (const [start, g, back] of [[31, 35, 31], [25, 29, 25], [0, 4, 0], [-3, 1, -3]]) {
+    const c = mk(start);
+    hbApplyGrant(c, r, null);
+    const ge = c.currentHP === g && c.maxHP === 35;
+    hbReverseEntry(c, c.feats.find(f => f._hb));
+    c.feats = c.feats.filter(f => !f._hb);
+    const be = c.currentHP === back && c.maxHP === 31;
+    if (!ge || !be) return { start, got: c.currentHP + '/' + c.maxHP, afterGrant: ge, afterRevoke: be };
+  }
+  // her damage-between case: 25/31 → 29/35 → −3 → revoke → 22/31
+  let c = mk(25);
+  hbApplyGrant(c, r, null);
+  c.currentHP -= 3; save();
+  hbReverseEntry(c, c.feats.find(f => f._hb)); c.feats = c.feats.filter(f => !f._hb);
+  out.wound = c.currentHP === 22 && c.maxHP === 31;
+  // her HD-change case: granted at 4 HD, revoked at 6 — the reversal prices −6, not the 4-point stamp
+  c = mk(31);
+  hbApplyGrant(c, r, null);                                      // 35/35 at 4 HD
+  c.totalLvl = 6; c.maxHP += 12; c.currentHP += 12; save();      // two levels later (die 5 + the granted mod)
+  hbReverseEntry(c, c.feats.find(f => f._hb)); c.feats = c.feats.filter(f => !f._hb);
+  out.hd = c.maxHP === 41 && c.currentHP === 41;                 // 47 − 6 (six applicable HD), her stamp gave −4
+  return (out.wound && out.hd) || out;
+});
+
+// ---- X12 (PDI-10): zero is a value ----
+await t('X12. PDI-10: an unrelated adjustment never turns a legitimate 0 into 10 — in either direction', () => {
+  const c = __qb([{ name: 'Fighter', levels: 2 }], 'XJ');
+  c.attrs[0] = 0; c.attrs[1] = 0; c.attrs[2] = 10; c.attrsBase = c.attrs.slice();
+  chars.length = 0; chars.push(c); curId = c.id; save();
+  const r = { name: 'Probe Vigor', family: 'Heritage', adj: [0, 0, 2, 0, 0, 0], grants: [], waive: true, free: true };
+  hbApplyGrant(c, r, null);
+  const applied = c.attrs[0] === 0 && c.attrs[1] === 0 && c.attrs[2] === 12;   // her STR 0 → 10 is dead
+  hbReverseEntry(c, c.feats.find(f => f._hb)); c.feats = c.feats.filter(f => !f._hb);
+  const reversed = c.attrs[0] === 0 && c.attrs[1] === 0 && c.attrs[2] === 10;
+  return (applied && reversed) || { applied, reversed, attrs: c.attrs.slice(0, 3) };
+});
+
+// ---- X13 (PDI-11): rendering never erases an owned companion ----
+await t('X13. PDI-11: a missing definition flags the card (name and id kept); only the item\'s real departure removes it', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 3 }], 'XK');
+  chars.length = 0; chars.push(c); curId = c.id; save();
+  await addItemToChar('equipment', 'Dog, guard', 'none', { skipPurchase: true });
+  syncOwnedAnimals(c);
+  const comp = (c.companions || []).find(x => x.kind === 'owned');
+  if (!comp) return { note: 'no companion created' };
+  comp.name = 'Brine'; save();
+  const cid = comp.id;
+  const it = c.items.find(x => x.ref === 'Dog, guard');
+  it.ref = 'Marsh Hound';                                        // the publication is absent — the definition can't resolve
+  for (let i = 0; i < 3; i++) { syncOwnedAnimals(c); if (typeof renderSheet === 'function') renderSheet(); }   // her erasing render loop
+  const kept = (c.companions || []).some(x => x.id === cid && x.name === 'Brine' && x.unresolved === true);
+  it.ref = 'Dog, guard';                                         // the reference returns
+  syncOwnedAnimals(c);
+  const healed = (c.companions || []).some(x => x.id === cid && x.name === 'Brine' && !x.unresolved);   // same card, same name — her fresh unnamed dog is dead
+  c.items = c.items.filter(x => x !== it);                       // the REAL departure: the item leaves
+  syncOwnedAnimals(c);
+  const departed = !(c.companions || []).some(x => x.id === cid);
+  return (kept && healed && departed) || { kept, healed, departed };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;
