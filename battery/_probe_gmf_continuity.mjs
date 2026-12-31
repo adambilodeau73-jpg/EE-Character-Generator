@@ -507,6 +507,108 @@ const r17 = await page.evaluate(async (H) => {
 ck('CT17. IRO-17: the retry recognizes its landed write (one row per operation); deliberate twins stay independent',
   r17.kept && r17.once && r17.deliberate && r17.delById, JSON.stringify(r17));
 
+// ---- CT18 (CAM-5, Critical): a rename-and-reimport cannot overwrite the GM's adjudication ----
+const r18 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, evs, reset, amt } = eval(H); const out = {};
+  reset(); show('forge');
+  forgeImport(mkFile([hero('Mara', { attrs: [10, 10, 12, 10, 10, 10] })])); await tick();   // sheet CON 12
+  show('ops'); opsParty(); renderOps();
+  const seat = OPS.combat.find(x => x.name === 'Mara');
+  window.__prompts = ['18']; opsConSet(OPS.combat.indexOf(seat));                 // the GM adjudicates CON 18
+  out.gmSet = seat.con === 18 && seat.conSrc === 'GM-set' && seat.conImported === 12;
+  renderOps(); amt(OPS.combat.indexOf(seat), 38); opsHP(OPS.combat.indexOf(seat), -1);   // 25 → −13: DYING at CON 18
+  out.dying = opsStateOf(seat) === 'dying' && evs('death').length === 0;
+  // her killer: rename + reimport restored 12 under the GM label → death, no event
+  show('forge');
+  forgeImport(mkFile([hero('Mara the Red', { id: 'cg-Mara', attrs: [10, 10, 12, 10, 10, 10] })])); await tick();   // the SAME hero, renamed
+  out.held = seat.con === 18 && seat.conSrc === 'GM-set' && seat.name === 'Mara the Red'
+    && opsStateOf(seat) === 'dying' && evs('death').length === 0;
+  OPS = null; opsLoad();                                                          // reload
+  const back = OPS.combat.find(x => x.name === 'Mara the Red');
+  out.reload = back.con === 18 && opsStateOf(back) === 'dying';
+  // the DELIBERATE withdrawal: previewed, recorded once
+  show('ops'); renderOps();
+  window.__prompts = ['sheet']; window.__confirms = [true];
+  opsConSet(OPS.combat.indexOf(back));
+  out.withdrawn = back.con === 12 && back.conSrc === 'printed'
+    && opsStateOf(back) === 'dead' && back.dead === true
+    && OPS.events.filter(e => e.kind === 'death').length === 1;                   // the transition, exactly once
+  return out;
+}, HELPERS);
+ck('CT18. CAM-5: the GM-set CON survives rename/reimport/reload; withdrawal is deliberate, previewed, recorded once',
+  r18.gmSet && r18.dying && r18.held && r18.reload && r18.withdrawn, JSON.stringify(r18));
+
+// ---- CT19 (CAM-6): one transition procedure — no revival by any ordinary route ----
+const r19 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, evs, reset, amt } = eval(H); const out = {};
+  // route 1: a CON adjudication that crosses the death line latches
+  reset(); show('ops'); renderOps();
+  document.getElementById('o-adhoc').value = 'Hero'; document.getElementById('o-adhp').value = '20'; opsAdhoc();
+  const c = OPS.combat[0]; c.con = 16; c.conSrc = 'printed'; renderOps();
+  amt(0, 33); opsHP(0, -1);                                                       // 20 → −13: dying at CON 16
+  out.dying = opsStateOf(c) === 'dying' && evs('death').length === 0;
+  window.__prompts = ['12']; opsConSet(0);                                        // the adjudication crosses −12
+  out.latched = opsStateOf(c) === 'dead' && c.dead === true && evs('death').length === 1;
+  renderOps(); amt(0, 14); opsHP(0, 1);                                           // her +14: no ordinary revival
+  out.noRevive = c.hp === 1 && opsStateOf(c) === 'dead' && evs('death').length === 1;
+  // route 2: arriving already deceased — no invented killing blow
+  reset(); show('forge');
+  forgeImport(mkFile([hero('Fallen', { attrs: [10, 10, 12, 10, 10, 10], currentHP: -13, maxHP: 25 })])); await tick();
+  show('ops'); opsParty(); renderOps();
+  const f = OPS.combat.find(x => x.name === 'Fallen');
+  out.arrived = f.dead === true && opsStateOf(f) === 'dead' && evs('death').length === 0;
+  renderOps(); amt(OPS.combat.indexOf(f), 14); opsHP(OPS.combat.indexOf(f), 1);
+  out.importNoRevive = f.hp === 1 && opsStateOf(f) === 'dead';
+  window.__confirms = [true]; opsRevive(OPS.combat.indexOf(f));                   // the authorized return
+  out.revived = !f.dead && opsStateOf(f) === 'up';
+  // route 3: destruction latches for the CON-less too
+  document.getElementById('o-adhoc').value = 'Golem'; document.getElementById('o-adhp').value = '12'; opsAdhoc(); renderOps();
+  const g = OPS.combat.find(x => x.name === 'Golem');
+  window.__prompts = ['-']; opsConSet(OPS.combat.indexOf(g)); renderOps();
+  amt(OPS.combat.indexOf(g), 12); opsHP(OPS.combat.indexOf(g), -1);               // destroyed at 0
+  out.destroyed = g.destroyed === true && opsStateOf(g) === 'destroyed';
+  renderOps(); amt(OPS.combat.indexOf(g), 5); opsHP(OPS.combat.indexOf(g), 1);    // her reversal is dead
+  out.staysDestroyed = opsStateOf(g) === 'destroyed';
+  // route 4: a sheet refresh that legitimately crosses the line records ONE transition
+  reset(); show('forge');
+  forgeImport(mkFile([hero('Wren', { attrs: [10, 10, 16, 10, 10, 10] })])); await tick();
+  show('ops'); opsParty(); renderOps();
+  const w = OPS.combat.find(x => x.name === 'Wren');
+  amt(OPS.combat.indexOf(w), 38); opsHP(OPS.combat.indexOf(w), -1);               // −13: dying at CON 16
+  show('forge');
+  forgeImport(mkFile([hero('Wren', { attrs: [10, 10, 12, 10, 10, 10] })])); await tick();   // the sheet's CON drops to 12
+  out.refreshOnce = w.con === 12 && w.dead === true
+    && OPS.events.filter(e => e.kind === 'death').length === 1;                   // her death-without-an-event is dead
+  return out;
+}, HELPERS);
+ck('CT19. CAM-6: every entry route runs the one transition — latch, no ordinary revival, destruction included, arrival-deceased silent',
+  r19.dying && r19.latched && r19.noRevive && r19.arrived && r19.importNoRevive && r19.revived && r19.destroyed && r19.staysDestroyed && r19.refreshOnce, JSON.stringify(r19));
+
+// ---- CT20 (CA-6, Critical): the type gate — nothing writes before the shape is known ----
+const r20 = await page.evaluate(async (H) => {
+  const { mkFile, tick, reset } = eval(H); const out = {};
+  reset(); show('forge');
+  const before = () => JSON.stringify([ROSTER.length, OPS.combat.length]);
+  const b0 = before();
+  const note = () => document.querySelector('.importnote')?.textContent || '';
+  forgeImport(mkFile({ _eeScenario: 1, name: 'Demo City', sixLevels: { tech: 7 } })); await tick();
+  out.scenario = before() === b0 && /SCENARIO/.test(note());                      // her Demo City seat is dead
+  forgeImport(mkFile({ _eeHomebrew: 1, feats: [{ name: 'Trial Step' }] })); await tick();
+  out.homebrew = before() === b0 && /HOMEBREW/.test(note());
+  forgeImport(mkFile({ seed: 'ee-creature', fam: 'Wolf' })); await tick();
+  out.seed = before() === b0 && /CREATURE SEED/.test(note());
+  forgeImport(mkFile({ id: 's-x', events: [], combat: [], seq: 0, round: 0 })); await tick();
+  out.session = before() === b0 && /SESSION/.test(note());
+  forgeImport(mkFile([{ name: 'Ghost' }])); await tick();                         // a bare name is not a hero
+  out.bareName = before() === b0;
+  forgeImport(mkFile([{ name: 'Old Hero', classes: [{ name: 'Fighter', level: 3 }] }])); await tick();
+  const sparse = (() => { forgeImport(mkFile([{ name: 'Sparse', id: 'cg-sparse' }])); return true; })(); await tick();
+  out.legacy = ROSTER.some(p => p.name === 'Old Hero') && ROSTER.some(p => p.name === 'Sparse');   // the reviewed route survives
+  return out;
+}, HELPERS);
+ck('CT20. CA-6: scenario/homebrew/seed/session files redirect with an explanation; bare names refuse; sparse legacy heroes still import',
+  r20.scenario && r20.homebrew && r20.seed && r20.session && r20.bareName && r20.legacy, JSON.stringify(r20));
+
 await browser.close();
 const realErrors = errors.filter(e => !/favicon|net::ERR/i.test(e));
 console.log(`== GMF CONTINUITY: ${pass}/${pass + fail} == · ${realErrors.length} page errors`);
