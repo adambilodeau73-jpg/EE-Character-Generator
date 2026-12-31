@@ -185,6 +185,74 @@ await t('X6. CAM-9: Colonist-at-TS1 and Colonist-at-TS2 are two decisions — bo
   return (two && one) || { two, one };
 });
 
+// ---- X7 (CAM-10): the feat flow stages every consequence ----
+await t('X7. CAM-10: declining capacity discards the accepted prereq relief — a feat that never arrived leaves no waiver', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 1 }], 'XF');
+  c.attrs[0] = 8; c.attrsBase = c.attrs.slice();
+  c.feats = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map(n => ({ name: 'Probe Filler ' + n }));   // well over budget
+  chars.length = 0; chars.push(c); curId = c.id; save();
+  const f0 = c.feats.length;
+  __confirms.length = 0; __confirms.push(true, false);            // accept the prereq relief, DECLINE capacity
+  await pickAndAddFeat('Power Attack');
+  const noFeat = c.feats.length === f0 && !c.feats.some(f => f.name === 'Power Attack');
+  const noWaiver = !(c.gmExceptions || []).some(x => /Power Attack/.test(x.target || ''));   // her surviving waiver is dead
+  __confirms.length = 0; __confirms.push(true, true);             // accept both → everything commits together
+  await pickAndAddFeat('Power Attack');
+  const landed = c.feats.some(f => f.name === 'Power Attack')
+    && (c.gmExceptions || []).some(x => x.target === 'Feat: Power Attack')
+    && (c.gmExceptions || []).some(x => x.target === 'Feat (over budget): Power Attack' && x.scope === 'budget');
+  return (noFeat && noWaiver && landed) || { noFeat, noWaiver, landed };
+});
+
+// ---- X8 (IRO-2 + CAM-10b): the purchase is one atomic operation ----
+await t('X8. IRO-2/CAM-10b: a cancelled purchase charges and logs nothing; a completed one commits payment + delivery + journal in ONE write', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 3 }], 'XG');
+  c.wealthScore = 10; c.funds = 100000; c.items = []; c.log = [];
+  chars.length = 0; chars.push(c); curId = c.id; save();
+  // the Duralloy false log: accept the out-of-era door, cancel the purchase
+  __confirms.length = 0; __confirms.push(true);                   // the ⚑ out-of-era door
+  window.__choices = [null];                                      // …then CANCEL at provenance
+  await addItemToChar('weapon', 'Longsword', 'main_hand', { substance: 'Duralloy' });
+  const cancelled = c.funds === 100000 && c.items.length === 0
+    && !(c.log || []).some(l => /Duralloy|Purchased/.test(l.text));   // her acquisition-that-never-happened is dead
+  // the completed purchase: capture every roster write — payment and delivery land TOGETHER
+  const writes = [];
+  const _set = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = (k, v) => { if (k === 'dxd20v2_chars') writes.push(v); return _set(k, v); };
+  __confirms.length = 0; __confirms.push(true);
+  window.__choices = ['Purchased'];
+  await addItemToChar('weapon', 'Longsword', 'main_hand', { substance: 'Duralloy' });
+  localStorage.setItem = _set;
+  const shapes = writes.map(w => { const x = JSON.parse(w).find(y => y.name === 'XG'); return [x.funds, (x.items || []).length]; });
+  const atomic = shapes.length >= 1 && shapes.every(([f, n]) => (f === 100000 && n === 0) || (f < 100000 && n === 1));   // never paid-without-delivery
+  const done = c.items.length === 1 && c.funds < 100000
+    && (c.log || []).some(l => /Purchased Longsword/.test(l.text))
+    && (c.log || []).some(l => /Duralloy/.test(l.text));          // the staged journal flushed with the commit
+  return (cancelled && atomic && done) || { cancelled, atomic, done, shapes };
+});
+
+// ---- X9 (IRO-10): power-gate reasons stage; removal withdraws the authority ----
+await t('X9. IRO-10: a declined later gate records nothing; both accepted reasons commit once; removal withdraws the active authority', async () => {
+  const c = __qb([{ name: 'Fighter', levels: 2 }], 'XH');
+  chars.length = 0; chars.push(c); curId = c.id; save();
+  const spell = (typeof SPELLS_DB !== 'undefined' && SPELLS_DB.find(s => s.name === 'Meteor Swarm')) || { name: 'Probe Bolt' };
+  const opt = { pool: 'arcane', lvl: 9, token: 'Sor/Wiz 9', gated: true };
+  __confirms.length = 0; __confirms.push(true, false);            // accept gate 1, DECLINE the key-score gate
+  await finishAddPower(c, spell, opt);
+  const nothing = !(c.powers || []).some(x => x.name === spell.name)
+    && !(c.gmExceptions || []).some(x => x.target === `Power/Spell: ${spell.name}`);   // her surviving first permission is dead
+  __confirms.length = 0; __confirms.push(true, true, true, true, true);
+  await finishAddPower(c, spell, opt);
+  const exs = (c.gmExceptions || []).filter(x => x.target === `Power/Spell: ${spell.name}`);
+  const both = (c.powers || []).some(x => x.name === spell.name) && exs.length >= 2
+    && new Set(exs.map(x => (x.missing || [])[0])).size === exs.length;               // distinct reasons, never collapsed
+  const idx = c.powers.findIndex(x => x.name === spell.name);
+  __confirms.length = 0; __confirms.push(true);
+  await removePowerAt(idx);
+  const withdrawn = exs.every(x => x.status === 'withdrawn');                          // history stays, authority ends
+  return (nothing && both && withdrawn) || { nothing, both, withdrawn, n: exs.length };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

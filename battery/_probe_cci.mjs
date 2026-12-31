@@ -231,6 +231,59 @@ await t('CX10. CIP-9c: Sheet-first after import cannot launder the impostor — 
   return (captured && held && named && resolved) || { captured, held, named, resolved, ecl: c2 && c2.ecl };
 });
 
+// ================= PPP-1/2/3/4/7 — the import gates =================
+await t('CX11. PPP-1: publications, armory files, sessions and MIXED rosters never become heroes — and nothing writes', async () => {
+  chars.length = 0; curId = null; save();
+  const n0 = () => chars.length;
+  const imp = async (payload) => { importRosterFile({ files: [new File([JSON.stringify(payload)], 'x.json', { type: 'application/json' })], value: '' }); await new Promise(r => setTimeout(r, 120)); };
+  const pub = { kind: 'demo-publication', name: 'Salt Meridian', edition: 1, classes: [{ name: 'Beacon Keeper', hit_die: 8 }], feats: [{ name: 'Salt Grip' }], gm: 'SECRET-TIDE' };
+  await imp(pub);
+  const pubNo = n0() === 0;                                        // her supplement-as-hero is dead
+  await imp({ _kind: 'ee-homebrew-gear', name: 'Armory', id: 'a1', gear: [] });
+  const armNo = n0() === 0;
+  await imp({ id: 's-1', events: [], combat: [], seq: 0 });
+  const sesNo = n0() === 0;
+  const ada = { id: 'cg-ada', name: 'Ada', classes: [{ name: 'Fighter', level: 4 }], attrs: [14, 10, 10, 10, 10, 10], currentHP: 31, maxHP: 31 };
+  await imp([ada, { _eeScenario: 1, id: 'sc1', name: 'Salt Coast', scales: {} }]);
+  const mixNo = n0() === 0;                                        // the mixture rejects WHOLE
+  await imp([ada]);
+  const heroYes = n0() === 1 && chars[0].name === 'Ada';           // the genuine hero still enters
+  return (pubNo && armNo && sesNo && mixNo && heroYes) || { pubNo, armNo, sesNo, mixNo, heroYes };
+});
+
+await t('CX12. PPP-2/3: the homebrew importer refuses characters, scenarios and future versions — and the prerequisite TRAVELS', async () => {
+  homebrewFeats.length = 0; hbStoreSave();
+  const imp = async (payload) => { hbImportFile({ files: [new File([JSON.stringify(payload)], 'x.json', { type: 'application/json' })], value: '' }); await new Promise(r => setTimeout(r, 120)); };
+  await imp([{ id: 'cg-ada', name: 'Ada', classes: [{ name: 'Fighter', level: 4 }], attrs: [14, 10, 10, 10, 10, 10] }]);
+  const noAda = !homebrewFeats.some(f => f.name === 'Ada');        // her Ada-the-feat is dead
+  await imp({ _eeScenario: 1, name: 'Salt Coast', scales: {} });
+  const noScene = !homebrewFeats.some(f => /Salt Coast/.test(f.name));
+  await imp({ _eeHomebrew: 99, feats: [{ name: 'Future Feat', desc: 'x' }] });
+  const noFuture = !homebrewFeats.some(f => /Future/.test(f.name));   // PPP-3: versions matter
+  await imp({ _eeHomebrew: 1, feats: [{ name: 'Trial Step', desc: 'A salt-sure stride.', adj: [2, 0, 0, 0, 0, 0], pre: 'STR 18; Climb 8 ranks; Power Attack', free: false }] });
+  const row = homebrewFeats.find(f => f.name === 'Trial Step');
+  const preKept = row && row.pre === 'STR 18; Climb 8 ranks; Power Attack' && row.free === false;   // CA-4's dropped pre is dead
+  return (noAda && noScene && noFuture && preKept) || { noAda, noScene, noFuture, preKept, n: homebrewFeats.length };
+});
+
+await t('CX13. PPP-4/7: magic never routes into armor; a refused write reverts and reports — the retry never doubles', async () => {
+  homebrewGear.length = 0; hbgStoreSave();
+  const imp = async (payload) => { hbgImport({ files: [new File([JSON.stringify(payload)], 'x.json', { type: 'application/json' })], value: '' }); await new Promise(r => setTimeout(r, 120)); };
+  await imp({ _kind: 'ee-homebrew-gear', v: 1, gear: [{ name: 'Mist Charm', category: 'magic', ac: 2 }, { name: 'Brine Pike', category: 'weapon', dmg: '1d8' }] });
+  const charmOut = !homebrewGear.some(g => g.name === 'Mist Charm') && !ARMOR_CATALOG.some(e => e.name === 'Mist Charm');   // her armor-charm is dead
+  const pikeIn = homebrewGear.some(g => g.name === 'Brine Pike');
+  // PPP-7: a refused write reverts the memory so the report is the truth
+  homebrewGear.length = 0; hbgStoreSave();
+  const _set = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = (k, v) => { if (k === 'dxd20v2_homebrew_gear') throw new Error('quota'); return _set(k, v); };
+  await imp({ _kind: 'ee-homebrew-gear', v: 1, gear: [{ name: 'Salt Blade', category: 'weapon', dmg: '1d6' }] });
+  localStorage.setItem = _set;
+  const reverted = homebrewGear.length === 0;                      // nothing retained in memory either
+  await imp({ _kind: 'ee-homebrew-gear', v: 1, gear: [{ name: 'Salt Blade', category: 'weapon', dmg: '1d6' }] });
+  const once = homebrewGear.filter(g => g.name === 'Salt Blade').length === 1;   // the retry lands exactly one
+  return (charmOut && pikeIn && reverted && once) || { charmOut, pikeIn, reverted, once };
+});
+
 await browser.close();
 server.close();
 const passed = results.filter(r => r.pass).length;

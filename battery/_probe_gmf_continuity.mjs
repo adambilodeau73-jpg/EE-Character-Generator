@@ -609,6 +609,26 @@ const r20 = await page.evaluate(async (H) => {
 ck('CT20. CA-6: scenario/homebrew/seed/session files redirect with an explanation; bare names refuse; sparse legacy heroes still import',
   r20.scenario && r20.homebrew && r20.seed && r20.session && r20.bareName && r20.legacy, JSON.stringify(r20));
 
+// ---- CT21 (PPP-1): deep routing — wrappers, members and empty stores ----
+const r21 = await page.evaluate(async (H) => {
+  const { mkFile, tick, hero, reset } = eval(H); const out = {};
+  reset(); show('forge');
+  localStorage.removeItem('gmf_roster'); localStorage.removeItem('gmf_tray');
+  const note = () => document.querySelector('.importnote')?.textContent || '';
+  forgeImport(mkFile({ kind: 'ee-publication', name: 'Salt Meridian', classes: [] })); await tick();
+  out.pub = ROSTER.length === 0 && /unrecognized|publication/i.test(note());      // her seated publication is dead
+  forgeImport(mkFile({ _kind: 'ee-homebrew-gear', name: 'Armory', id: 'a1' })); await tick();
+  out.armory = ROSTER.length === 0 && /ARMORY/.test(note());                      // her armory participant is dead
+  forgeImport(mkFile([hero('Ada'), { _eeScenario: 1, id: 'sc1', name: 'Salt Coast', scales: {} }])); await tick();
+  out.mixed = ROSTER.length === 0 && /MIXES/.test(note());                        // Ada + Salt Coast rejects WHOLE
+  out.noKeys = localStorage.getItem('gmf_roster') == null && localStorage.getItem('gmf_tray') == null;   // a rejected import writes nothing
+  forgeImport(mkFile([hero('Ada')])); await tick();
+  out.heroYes = ROSTER.length === 1 && localStorage.getItem('gmf_roster') != null;
+  return out;
+}, HELPERS);
+ck('CT21. PPP-1: publication/armory/mixed files reject whole with nothing written; the genuine hero still enters',
+  r21.pub && r21.armory && r21.mixed && r21.noKeys && r21.heroYes, JSON.stringify(r21));
+
 await browser.close();
 const realErrors = errors.filter(e => !/favicon|net::ERR/i.test(e));
 console.log(`== GMF CONTINUITY: ${pass}/${pass + fail} == · ${realErrors.length} page errors`);
